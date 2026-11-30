@@ -1,4 +1,4 @@
-<!-- airc v0.4.2 - managed file, do not edit -->
+<!-- airc v0.4.1 - managed file, do not edit -->
 <!-- Local override: CLAUDE.local.md. Per-repo override: below the @imports in CLAUDE.md. Permanent override: PR to https://github.com/ardenthq/airc -->
 
 # Baseline
@@ -21,7 +21,7 @@ Shared rules for every repo. Apply to any stack.
 - Base branch: the repo's default
 - If the repo has a `.github/PULL_REQUEST_TEMPLATE.md`, fill it in as the PR body and check off the items that apply. `gh pr create` ignores the template unless you pass it yourself - write the filled body to a file and use `--body-file`
 - **Never** reference Claude / AI / agents in title, body, branch name, or comments
-- No stacked PRs: never base a PR on another unmerged PR's branch. Keep each PR independent so it can merge on its own; if the work truly depends on an open PR, wait for it to merge first
+- When a PR's base branch is another (unmerged) PR's branch, register the chain as a native GitHub stack: `gh stack link <bottom-pr> ... <top-pr>` (bottom to top; include any already-stacked ancestor PRs or the command refuses to update)
 
 ## Pre-push checks
 
