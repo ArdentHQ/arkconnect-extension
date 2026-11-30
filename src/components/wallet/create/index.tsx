@@ -78,8 +78,7 @@ const CreateNewWallet = () => {
             const hasOnboarded = env.data().get(EnvironmentData.HasOnboarded);
 
             const lastVisitedPage = profile.settings().get(ProfileData.LastVisitedPage) as
-                | LastVisitedPage
-                | undefined;
+                LastVisitedPage | undefined;
 
             if (lastVisitedPage && lastVisitedPage.path === ScreenName.CreateWallet) {
                 setIsGeneratingWallet(true);
@@ -144,7 +143,7 @@ const CreateNewWallet = () => {
                 return;
             }
 
-            const { error } = await runtime.sendMessage({
+            const { error } = await runtime.sendMessage<unknown, { error?: string }>({
                 type: 'IMPORT_WALLETS',
                 data: {
                     currency: defaultCurrency,

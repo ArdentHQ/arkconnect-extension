@@ -72,8 +72,7 @@ const ImportNewWallet = () => {
             }
 
             const lastVisitedPage = profile.settings().get(ProfileData.LastVisitedPage) as
-                | LastVisitedPage
-                | undefined;
+                LastVisitedPage | undefined;
 
             if (lastVisitedPage?.path === ScreenName.ImportWallet) {
                 if (lastVisitedPage.data.step > 0) {
@@ -104,7 +103,7 @@ const ImportNewWallet = () => {
         onSubmit: async (values: FormikValues, formikHelpers) => {
             loadingModal.setLoading();
 
-            const { error } = await runtime.sendMessage({
+            const { error } = await runtime.sendMessage<unknown, { error?: string }>({
                 type: 'IMPORT_WALLETS',
                 data: {
                     currency: defaultCurrency,
