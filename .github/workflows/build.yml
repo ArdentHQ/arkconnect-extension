@@ -22,8 +22,6 @@ jobs:
                   ref: ${{ github.head_ref }}
 
             - uses: pnpm/action-setup@v6
-              with:
-                  version: 9
 
             - name: Install Node.js
               uses: actions/setup-node@v4
