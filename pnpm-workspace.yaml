@@ -7,3 +7,14 @@ allowBuilds:
 overrides:
     vite: ^8.4.0
     colorthief>quantize: npm:@lokesh.dhakar/quantize@1.4.0
+minimumReleaseAgeExclude:
+  - '@reduxjs/toolkit@2.16.0'
+  - '@sentry/browser-utils@11.21.0'
+  - '@sentry/browser@11.21.0'
+  - '@sentry/core@11.21.0'
+  - '@sentry/feedback@11.21.0'
+  - '@sentry/react@11.21.0'
+  - '@sentry/replay-canvas@11.21.0'
+  - '@sentry/replay@11.21.0'
+  - brace-expansion@5.1.2
+  - immer@11.2.14
