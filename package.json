@@ -2,6 +2,7 @@
     "name": "ark-connect-webext",
     "private": true,
     "version": "1.13.1",
+    "packageManager": "pnpm@12.23.0",
     "type": "module",
     "scripts": {
         "postinstall": "wxt prepare && npx @ardenthq/airc update",
@@ -30,7 +31,7 @@
         "@ledgerhq/hw-transport-webusb": "^6.35.0",
         "@mainsail/evm-contracts": "0.0.1-evm.18",
         "@reduxjs/toolkit": "^2.15.0",
-        "@sentry/react": "^11.19.0",
+        "@sentry/react": "^11.20.0",
         "@tippyjs/react": "^4.2.6",
         "@types/file-saver": "^2.0.7",
         "assert": "2.1.0",
@@ -117,11 +118,5 @@
         "web-ext": "^10.8.0",
         "webextension-polyfill": "^0.12.0",
         "wxt": "^0.21.5"
-    },
-    "pnpm": {
-        "overrides": {
-            "vite": "^8.4.0",
-            "colorthief>quantize": "npm:@lokesh.dhakar/quantize@1.4.0"
-        }
     }
 }

@@ -373,7 +373,7 @@ const handleGetBalance = async (
             type: `${payload.type}_RESOLVE`,
             data: {
                 status: 'success',
-                balance: wallet?.balance(),
+                balance: wallet?.balance().toFixed(),
                 domain: payload.data.domain,
                 tabId: payload.data.tabId,
             },
