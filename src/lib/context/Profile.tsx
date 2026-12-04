@@ -124,6 +124,13 @@ export const ProfileProvider = ({ children }: Properties) => {
         await env.profiles().restore(newProfile);
         await newProfile.sync();
 
+        const marketProvider = newProfile.settings().get(Contracts.ProfileSetting.MarketProvider);
+
+        if (marketProvider === 'cryptocompare' || marketProvider === 'coingecko') {
+            newProfile.settings().set(Contracts.ProfileSetting.MarketProvider, 'arkpricing');
+            await env.persist();
+        }
+
         await env.wallets().syncByProfile(newProfile);
 
         try {
