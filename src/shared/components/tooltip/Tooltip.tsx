@@ -1,3 +1,4 @@
+import { type JSX } from 'react';
 import Tippy, { type TippyProps } from '@tippyjs/react';
 import { roundArrow } from 'tippy.js';
 
@@ -32,6 +33,10 @@ export const Tooltip = ({
             onShown={handleShow}
             disabled={disabled}
             touch={touch}
+            appendTo={() => document.body}
+            popperOptions={{
+                modifiers: [{ name: 'preventOverflow', options: { padding: 8 } }],
+            }}
             {...properties}
         />
     );

@@ -1,20 +1,19 @@
-import { omitBy, uniqBy } from '@ardenthq/sdk-helpers';
-import { Contracts as ProfilesContracts } from '@ardenthq/sdk-profiles';
-import { Contracts } from '@ardenthq/sdk';
 import { useCallback, useMemo, useReducer, useRef, useState } from 'react';
 import { scannerReducer } from './scanner.state';
+import { Contracts } from '@/lib/mainsail';
 import { useLedgerContext } from '@/lib/Ledger';
-import { LedgerData } from '@/lib/Ledger/Ledger.contracts';
+import { Contracts as ProfilesContracts } from '@/lib/profiles';
+import { persistLedgerConnection } from '@/lib/Ledger/utils/connection';
 
-export const useLedgerScanner = (coin: string, network: string) => {
-    const { setBusy, setIdle } = useLedgerContext();
+export const useLedgerScanner = (network: string, options?: { pageSize?: number }) => {
+    const { setBusy, setIdle, resetConnectionState, disconnect } = useLedgerContext();
 
     const [state, dispatch] = useReducer(scannerReducer, {
         selected: [],
         wallets: [],
     });
 
-    const [loadedWallets, setLoadedWallets] = useState<Contracts.WalletData[]>([]);
+    const [loadedWallets] = useState<Contracts.WalletData[]>([]);
 
     const { selected, wallets, error } = state;
 
@@ -30,71 +29,62 @@ export const useLedgerScanner = (coin: string, network: string) => {
     const [isScanningMore, setIsScanningMore] = useState(false);
     const abortRetryReference = useRef<boolean>(false);
 
-    const onProgress = (wallet: Contracts.WalletData) => {
-        setLoadedWallets(uniqBy([...loadedWallets, wallet], (wallet) => wallet.data.address));
+    const scanAddresses = async (profile: ProfilesContracts.IProfile) => {
+        const ledgerService = profile.ledger();
+
+        setIdle();
+        dispatch({ type: 'waiting' });
+
+        setIsScanning(true);
+
+        const isLoadingMore = wallets.length > 0;
+        if (isLoadingMore) {
+            setIsScanningMore(true);
+        }
+
+        setBusy();
+        abortRetryReference.current = false;
+
+        await persistLedgerConnection({
+            hasRequestedAbort: () => abortRetryReference.current,
+            ledgerService,
+            options: { factor: 1, randomize: false, retries: 50 },
+        });
+
+        const scannedData = await profile
+            .ledger()
+            .scanner({ scannedWallets: wallets })
+            .scan({ isLoadingMore, pageSize: options?.pageSize });
+
+        const ledgerData = scannedData.filter(
+            ({ address }) => !profile.wallets().findByAddressWithNetwork(address, network),
+        );
+
+        dispatch({ payload: ledgerData, type: 'success' });
+
+        setIdle();
+        setIsScanning(false);
+        setIsScanningMore(false);
     };
 
-    const scan = async (profile: ProfilesContracts.IProfile, startPath?: string) => {
+    const scan = async (profile: ProfilesContracts.IProfile) => {
         try {
-            setIdle();
-            dispatch({ type: 'waiting' });
-
-            setIsScanning(true);
-
-            const isLoadingMore = wallets.length > 0;
-            if (isLoadingMore) {
-                setIsScanningMore(true);
-            }
-
-            setBusy();
-            abortRetryReference.current = false;
-
-            const instance = profile.coins().set(coin, network);
-
-            // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-            // @ts-ignore
-            const ledgerWallets = await instance.ledger().scan({ onProgress, startPath });
-
-            const legacyWallets = isLoadingMore
-                ? {}
-                : await instance.ledger().scan({ onProgress, useLegacy: true });
-
-            const allWallets = { ...legacyWallets, ...ledgerWallets };
-
-            let ledgerData: LedgerData[] = [];
-
-            for (const [path, data] of Object.entries(allWallets)) {
-                const address = data.address();
-                ledgerData.push({
-                    address,
-                    balance: data.balance().available.toHuman(),
-                    path,
-                });
-            }
-
-            if (isLoadingMore) {
-                ledgerData = omitBy(ledgerData, (wallet) =>
-                    wallets.some((w) => w.address === wallet.address),
-                );
-            } else {
-                ledgerData = uniqBy([...wallets, ...ledgerData], (wallet) => wallet.address);
-            }
-
-            if (abortRetryReference.current) {
+            await scanAddresses(profile);
+        } catch (error) {
+            if (error?.message?.includes?.('busy')) {
+                await new Promise((resolve) => setTimeout(resolve, 1000));
+                await scan(profile);
                 return;
             }
 
-            dispatch({ payload: ledgerData, type: 'success' });
-        } catch (error: any) {
             dispatch({ error: error.message, type: 'failed' });
-        } finally {
-            setIdle();
-            setIsScanning(false);
-            setIsScanningMore(false);
         }
     };
 
-    const abortScanner = useCallback(() => {
+    const abortScanner = useCallback(async () => {
+        await disconnect();
+        await resetConnectionState();
+
         abortRetryReference.current = true;
         setIdle();
     }, [setIdle]);

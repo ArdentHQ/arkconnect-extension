@@ -1,9 +1,8 @@
-import { BigNumber } from '@ardenthq/sdk-helpers';
-import { Networks, Services } from '@ardenthq/sdk';
-import { Contracts } from '@ardenthq/sdk-profiles';
 import { useEffect, useState } from 'react';
 import { runtime } from 'webextension-polyfill';
 import { useFees } from './useFees';
+import { BigNumber } from '@/lib/helpers';
+import { Contracts } from '@/lib/profiles';
 import {
     buildTransferData,
     handleBroadcastError,
@@ -19,41 +18,45 @@ import { useEnvironmentContext } from '@/lib/context/Environment';
 import * as SessionStore from '@/lib/store/session';
 import { ApproveActionType } from '@/pages/Approve';
 import { selectWallets } from '@/lib/store/wallet';
+import { Network } from '@/lib/mainsail/network';
+import { TransferInput } from '@/lib/mainsail/transaction.contract';
+import { calculateGasFee, GasLimit } from '@/lib/hooks/useNetworkFees';
+import { WalletToken } from '@/lib/profiles/wallet-token';
+import type { BroadcastResult } from '@/lib/background/extension.wallet';
 
 export interface RecipientItem {
     address: string;
     alias?: string;
-    amount?: number;
-    isDelegate?: boolean;
+    amount?: BigNumber;
+    isValidator?: boolean;
 }
 
 interface SendTransferForm {
     senderAddress: string;
-    fee: number;
-    hasHigherCustomFee: number | null;
-    hasLowerCustomFee: number | null;
+    gasPrice: string;
+    gasLimit: string;
+    hasHigherCustomFee: string | null;
+    hasLowerCustomFee: string | null;
     remainingBalance: number;
     amount: number;
     isSendAllSelected: string;
-    network?: Networks.Network;
+    network?: Network;
     recipients: RecipientItem[];
-    total: number;
+    total: BigNumber;
     mnemonic: string;
-    secondMnemonic: string;
-    memo?: string;
     encryptionPassword: string;
     wif: string;
     privateKey: string;
     secret: string;
-    secondSecret: string;
 }
 
 type ApproveRequest = {
     session: SessionStore.Session;
-    amount: number;
+    amount: BigNumber;
     receiverAddress: string;
-    customFee?: number;
-    memo?: string;
+    customGasPrice?: string;
+    customGasLimit?: string;
+    tokenAddress?: string;
 };
 
 const defaultState = {
@@ -61,22 +64,20 @@ const defaultState = {
     fees: {
         avg: 0,
     },
-    fee: 0,
+    gasPrice: '',
+    gasLimit: '',
     hasHigherCustomFee: null,
     hasLowerCustomFee: null,
     remainingBalance: 0,
     amount: 0,
     isSendAllSelected: '',
     recipients: [],
-    total: 0,
+    total: BigNumber.ZERO,
     mnemonic: '',
-    secondMnemonic: '',
-    memo: '',
     encryptionPassword: '',
     wif: '',
     privateKey: '',
     secret: '',
-    secondSecret: '',
 };
 
 const prepareLedger = async (wallet: Contracts.IReadWriteWallet) => {
@@ -91,13 +92,43 @@ const prepareLedger = async (wallet: Contracts.IReadWriteWallet) => {
     };
 };
 
+const resolveToken = async (
+    wallet: Contracts.IReadWriteWallet,
+    tokenAddress?: string,
+): Promise<WalletToken | undefined> => {
+    if (!tokenAddress) return undefined;
+
+    let token = wallet.tokens().findByTokenAddress(tokenAddress);
+
+    if (!token) {
+        const collection = await wallet.client().tokenAddresses({
+            addresses: [wallet.address()],
+            minBalance: '0',
+        });
+
+        token = collection.items().find((item) => item.token().address() === tokenAddress);
+
+        if (token) {
+            wallet.tokens().push(token);
+        }
+    }
+
+    if (!token) {
+        throw new Error(
+            `[useSendTransferForm] Token ${tokenAddress} not found for wallet ${wallet.address()}`,
+        );
+    }
+
+    return token;
+};
+
 export const useSendTransferForm = (
     wallet: Contracts.IReadWriteWallet,
     request: ApproveRequest,
 ) => {
     const { profile } = useProfileContext();
     const { onError } = useErrorHandlerContext();
-    const { calculateAvgFee, calculateMaxFee, calculateMinFee } = useFees();
+    const { getGasPrices } = useFees();
     const [formValues, setFormValues] = useState<SendTransferForm>(defaultState);
     const [formValuesLoaded, setFormValuesLoaded] = useState(false);
     const { persist } = useEnvironmentContext();
@@ -111,7 +142,9 @@ export const useSendTransferForm = (
     const submitForm = async (abortReference: AbortController) => {
         assertWallet(wallet);
 
-        const { fee, recipients, memo } = formValues;
+        const { gasPrice, gasLimit, recipients } = formValues;
+        const token = await resolveToken(wallet, request.tokenAddress);
+        const isTokenTransfer = !!token;
 
         if (wallet.isLedger()) {
             const abortSignal = abortReference.signal;
@@ -121,20 +154,22 @@ export const useSendTransferForm = (
             )(prepareLedger(wallet));
 
             const data = await buildTransferData({
-                coin: wallet.coin(),
-                isMultiSignature:
-                    signatory.actsWithMultiSignature() || signatory.hasMultiSignature(),
-                memo,
                 recipients,
+                preserveAmountPrecision: isTokenTransfer,
             });
 
-            const transactionInput: Services.TransferInput = {
+            const transactionInput: TransferInput = {
                 data,
-                fee: +fee,
+                gasLimit: BigNumber.make(gasLimit),
+                gasPrice: BigNumber.make(gasPrice),
                 signatory,
+                token,
             };
 
-            const uuid = await wallet.transaction().signTransfer(transactionInput);
+            const uuid = isTokenTransfer
+                ? await wallet.transaction().signTransferToken(transactionInput)
+                : await wallet.transaction().signTransfer(transactionInput);
+
             const response = await wallet.transaction().broadcast(uuid);
 
             handleBroadcastError(response);
@@ -143,25 +178,36 @@ export const useSendTransferForm = (
 
             return {
                 ...transaction.toObject(),
-                amount: transaction.amount().toString(),
-                memo: transaction.memo(),
+                amount: transaction.value().toString(),
                 fee: transaction.fee(),
                 total: transaction.total(),
             };
         }
 
-        const { response, error, transaction } = await runtime.sendMessage({
+        const { response, error, errorStack, transaction } = await runtime.sendMessage<
+            unknown,
+            BroadcastResult & {
+                error?: string;
+                errorStack?: { message?: string };
+            }
+        >({
             type: 'SEND_TRANSACTION',
             data: {
-                recipients,
-                memo,
-                fee: +fee,
+                recipients: recipients.map((r) => ({ ...r, amount: r.amount?.toString() })),
+                gasLimit,
+                gasPrice,
+                tokenAddress: request.tokenAddress,
             },
         });
 
         if (error) {
-            onError(error);
-            return;
+            const message =
+                errorStack?.message ||
+                (typeof errorStack === 'string' ? errorStack : undefined) ||
+                error;
+            const propagated = new Error(message);
+            onError(propagated);
+            throw propagated;
         }
 
         handleBroadcastError(response);
@@ -181,39 +227,41 @@ export const useSendTransferForm = (
 
                 const passphrase = walletData?.passphrase;
 
-                const averageFee = await calculateAvgFee({
-                    coin: wallet.network().coin(),
+                const isTokenTransfer = !!request.tokenAddress;
+
+                const { min, avg, max } = await getGasPrices({
                     network: wallet.network().id(),
-                    type: ApproveActionType.TRANSACTION,
+                    type: isTokenTransfer ? 'tokenTransfer' : ApproveActionType.TRANSACTION,
                 });
 
-                const maxFee = await calculateMaxFee({
-                    coin: wallet.network().coin(),
-                    network: wallet.network().id(),
-                    type: ApproveActionType.TRANSACTION,
-                });
+                const { customGasLimit, customGasPrice } = request;
 
-                const minFee = await calculateMinFee({
-                    coin: wallet.network().coin(),
-                    network: wallet.network().id(),
-                    type: ApproveActionType.TRANSACTION,
-                });
+                const hasCustomFee = !!(customGasLimit && customGasPrice);
 
-                const fee = request.customFee ?? averageFee;
+                const defaultGasLimit = (
+                    isTokenTransfer ? GasLimit.tokenTransfer : GasLimit.transfer
+                ).toString();
+
+                const customFee = BigNumber.make(calculateGasFee(customGasPrice, customGasLimit));
+                const maxFee = BigNumber.make(calculateGasFee(max.toString(), defaultGasLimit));
+                const avgFee = BigNumber.make(calculateGasFee(avg.toString(), defaultGasLimit));
+                const minFee = BigNumber.make(calculateGasFee(min.toString(), defaultGasLimit));
+
+                const fee = hasCustomFee ? customFee : avgFee;
 
                 setFormValues((prevFormValues) => ({
                     ...prevFormValues,
                     senderAddress: wallet.address(),
-                    remainingBalance: wallet.balance(),
+                    remainingBalance: wallet.balance().toNumber(),
                     network: wallet.network(),
-                    fee,
-                    memo: request.memo,
+                    gasPrice: customGasPrice ?? avg.toString(),
+                    gasLimit: customGasLimit ?? defaultGasLimit,
                     hasHigherCustomFee:
-                        request.customFee && request.customFee > maxFee ? maxFee : null,
+                        hasCustomFee && customFee.isGreaterThan(maxFee) ? maxFee.toString() : null,
                     hasLowerCustomFee:
-                        request.customFee && request.customFee < minFee ? minFee : null,
+                        hasCustomFee && customFee.isLessThan(minFee) ? minFee.toString() : null,
                     mnemonic: passphrase?.join(' ') || '',
-                    total: BigNumber.make(fee).plus(request.amount).toHuman(),
+                    total: BigNumber.make(fee).plus(request.amount),
                     recipients: [
                         {
                             address: request.receiverAddress,
@@ -230,13 +278,15 @@ export const useSendTransferForm = (
     }, [wallet]);
 
     useEffect(() => {
-        const remaining = formValues.remainingBalance - formValues.fee;
+        const remaining = BigNumber.make(formValues.remainingBalance).minus(
+            calculateGasFee(formValues.gasPrice, formValues.gasLimit),
+        );
 
         setFormValues((prevFormValues) => ({
             ...prevFormValues,
-            amount: precisionRound(remaining, 8),
+            amount: precisionRound(remaining.toNumber(), 8),
         }));
-    }, [formValues.fee]);
+    }, [formValues.gasPrice, formValues.gasLimit]);
 
     return {
         formValues,
@@ -244,7 +294,8 @@ export const useSendTransferForm = (
         resetForm,
         submitForm,
         values: {
-            fee: formValues.fee,
+            gasPrice: formValues.gasPrice,
+            gasLimit: formValues.gasLimit,
             total: formValues.total,
             network: formValues.network,
             senderAddress: formValues.senderAddress,

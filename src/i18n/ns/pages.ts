@@ -4,6 +4,10 @@ export default {
         INSUFFICIENT_FUNDS: 'Insufficient funds to send',
         LATEST_TRANSACTIONS: 'Latest Transactions',
         NO_TRANSACTIONS: 'You don’t have any transactions',
+        TABS: {
+            TOKENS: 'Tokens',
+            TRANSACTIONS: 'Transactions',
+        },
     },
     CONNECT: {
         CONNECT_TO_APP: 'Connect to App',
@@ -32,9 +36,9 @@ export default {
     },
     VOTE: {
         VOTE: 'Vote',
-        FIND_A_DELEGATE: 'Find a delegate',
+        FIND_A_VALIDATOR: 'Find a validator',
         NO_RESULTS:
-            'The delegate is either unregistered or resigned. Check your search term and try again.',
+            'The validator is either unregistered or resigned. Check your search term and try again.',
         ACTIONS: {
             SELECT: 'Select',
             SELECTED: 'Selected',
@@ -42,7 +46,7 @@ export default {
             CURRENT: 'Current',
         },
         EDIT_FEE: 'Edit Fee',
-        USE_SEARCH_TO_FIND_DELEGATES: 'Use the search to find other delegates',
+        USE_SEARCH_TO_FIND_VALIDATORS: 'Use the search to find other validators',
     },
     CREATE_WALLET: {
         SAVE_YOUR_SECRET_PASSPHRASE: 'Save Your Secret Passphrase',
@@ -238,10 +242,12 @@ export default {
             ADDRESS_BOOK: 'Address Book',
             LOCK_EXTENSION: 'Lock Extension',
             DARK_MODE: 'Dark Mode',
+            USE_TESTNET: 'Use Testnet',
             THEME: 'Theme',
             CHANGE_PASSWORD: 'Change Password',
             CHANGE_LOCAL_CURRENCY: 'Change Local Currency',
             AUTO_LOCK_TIMER: 'Auto Lock Timer',
+            OPEN_IN_SIDEPANEL: 'Open in Side Panel',
             ABOUT_ARK_CONNECT: 'About ARK Connect',
             REMOVE_ADDRESSES: 'Remove Addresses',
             CONNECTED_APPS: 'Connected Apps',
@@ -251,6 +257,11 @@ export default {
     },
     TRANSACTION_DETAILS: {
         PAGE_TITLE: 'Transaction Details',
+    },
+    TOKEN_DETAILS: {
+        PAGE_TITLE: 'Token Details',
+        SEND_TOKEN: 'Send Token',
+        NOT_FOUND: 'Token not found.',
     },
     RECEIVE: {
         QR_CODE_WILL_BE_UPDATED_AUTOMATICALLY: 'The QR-code will be updated automatically.',
@@ -272,6 +283,8 @@ export default {
     SEND: {
         ENTER_OR_CHOOSE_FROM_SAVED_ADDRESSES: 'Enter or choose from saved addresses',
         RECIPIENT_ADDRESS: 'Recipient Address',
+        ASSET: 'Asset',
+        SELECT_ASSET: 'Select Asset',
         QR_MODAL: {
             UPLOAD_QR: 'Upload QR',
             CHOOSE_YOUR_QR_CODE: 'Choose your QR Code, and the fields will auto-populate',

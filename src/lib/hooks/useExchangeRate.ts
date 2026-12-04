@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
-import { DateTime } from '@ardenthq/sdk-intl';
-import { useEnvironmentContext } from '@/lib/context/Environment';
+import { BigNumber, NumberLike } from '../helpers';
+import { useProfileContext } from '@/lib/context/Profile';
+import { DateTime } from '@/lib/intl';
 
 interface Input {
     ticker?: string;
@@ -8,21 +9,21 @@ interface Input {
 }
 
 interface Output {
-    convert: (value?: number) => number;
+    convert: (value?: NumberLike) => BigNumber;
 }
 
 export const useExchangeRate = ({ ticker, exchangeTicker }: Input): Output => {
-    const { env } = useEnvironmentContext();
+    const { profile } = useProfileContext();
 
     const convert = useCallback(
-        (value?: number) => {
+        (value?: NumberLike) => {
             if (!ticker || !exchangeTicker || !value) {
-                return 0;
+                return BigNumber.ZERO;
             }
 
-            return env.exchangeRates().exchange(ticker, exchangeTicker, DateTime.make(), value);
+            return profile.exchangeRates().exchange(ticker, exchangeTicker, DateTime.make(), value);
         },
-        [env, exchangeTicker, ticker],
+        [profile, exchangeTicker, ticker],
     );
 
     return { convert };

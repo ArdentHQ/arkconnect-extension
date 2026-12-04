@@ -1,8 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import { useEffect } from 'react';
-import { ExtendedConfirmedTransactionData } from '@ardenthq/sdk-profiles/distribution/esm/transaction.dto';
-import { IReadWriteWallet } from '@ardenthq/sdk-profiles/distribution/esm/wallet.contract';
 import { useQuery } from 'react-query';
 import { Loader } from '../shared/components/loader/Loader';
 import { usePrimaryWallet } from '@/lib/hooks/usePrimaryWallet';
@@ -10,23 +8,19 @@ import SubPageLayout from '@/components/settings/SubPageLayout';
 import { TransactionBody } from '@/components/transaction/details/TransactionBody';
 import { TransactionHeader } from '@/components/transaction/details/TransactionHeader';
 import { Button, ExternalLink } from '@/shared/components';
-import { getTransactionDetailLink } from '@/lib/utils/networkUtils';
 import { Footer } from '@/shared/components/layout/Footer';
+import { ConfirmedTransactionData } from '@/lib/mainsail/confirmed-transaction.dto';
+import { IReadWriteWallet } from '@/lib/profiles/wallet.contract';
 
-type TransactionDetailsResponse = ExtendedConfirmedTransactionData | undefined;
+type TransactionDetailsResponse = ConfirmedTransactionData | undefined;
 
 const fetchTransactionDetails = async (
     primaryWallet?: IReadWriteWallet,
     transactionId?: string,
 ): Promise<TransactionDetailsResponse> => {
     try {
-        const transaction = await primaryWallet?.transactionIndex().findById(transactionId ?? '');
-        if (transaction) {
-            transaction.setMeta('address', primaryWallet?.address());
-            transaction.setMeta('publicKey', primaryWallet?.publicKey());
-        }
-        return transaction;
-    } catch (error) {
+        return await primaryWallet?.transactionIndex().findById(transactionId ?? '');
+    } catch {
         throw new Error('Error fetching transaction details');
     }
 };
@@ -63,10 +57,7 @@ const TransactionDetails = () => {
                 transactionData && (
                     <Footer>
                         <ExternalLink
-                            href={getTransactionDetailLink(
-                                primaryWallet?.network().isLive() ?? false,
-                                transactionData.id(),
-                            )}
+                            href={transactionData.explorerLink()}
                             className='group hover:no-underline'
                         >
                             <Button

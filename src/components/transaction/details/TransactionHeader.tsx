@@ -1,14 +1,14 @@
 import { twMerge } from 'tailwind-merge';
-import { ExtendedConfirmedTransactionData } from '@ardenthq/sdk-profiles/distribution/esm/transaction.dto';
 import { getType, TransactionType } from '@/components/home/LatestTransactions.utils';
 import { TransactionIcon } from '@/components/transaction/Transaction.blocks';
 import { MultipaymentBadge, TransactionTitle } from '@/components/home/LatestTransactions.blocks';
+import { ConfirmedTransactionData } from '@/lib/mainsail/confirmed-transaction.dto';
 
 export const TransactionHeader = ({
     transaction,
     className,
 }: {
-    transaction: ExtendedConfirmedTransactionData;
+    transaction: ConfirmedTransactionData;
     className?: string;
 }) => {
     let subtype;
@@ -21,7 +21,7 @@ export const TransactionHeader = ({
     return (
         <div className={twMerge('flex flex-row items-center gap-3', className)}>
             <TransactionIcon type={subtype || (type as TransactionType)} />
-            <h4 className='text-base font-medium leading-5 text-light-black dark:text-white'>
+            <h4 className='text-light-black text-base leading-5 font-medium dark:text-white'>
                 <TransactionTitle type={type} isSender={transaction.isSent()} />{' '}
                 {type === TransactionType.MULTIPAYMENT && <MultipaymentBadge />}
             </h4>

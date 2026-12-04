@@ -1,6 +1,11 @@
 import packageData from '../package.json';
+import { BigNumber } from './lib/helpers';
 import { ExtensionSupportedEvents } from '@/lib/events';
-import { assertPositiveNonZero, getLogoOrFaviconUrl, isValidObjectByType } from '@/inpage.helpers';
+import {
+    assertPositiveNumberLike,
+    getLogoOrFaviconUrl,
+    isValidObjectByType,
+} from '@/inpage.helpers';
 
 type OnEvent = {
     type: Events;
@@ -78,10 +83,10 @@ type SignMessageResponse = {
 };
 
 type SignTransactionRequest = {
-    amount: number;
-    fee?: number;
-    receiverAddress: string;
-    memo?: string;
+    value: string;
+    gasPrice?: string;
+    gasLimit?: string;
+    to: string;
 };
 
 type SignTransactionResponse = {
@@ -92,21 +97,16 @@ type SignTransactionResponse = {
     amount: number;
     convertedAmount: number;
     fee: number;
-    convertedFee: number;
+    convertedFee: BigNumber;
     total: number;
     convertedTotal: number;
 };
 
 type SignVoteRequest = {
-    vote?: {
-        amount: number;
-        address: string;
-    };
-    unvote?: {
-        amount: number;
-        address: string;
-    };
-    fee?: number;
+    votes: string[];
+    unvotes: string[];
+    gasPrice?: string;
+    gasLimit?: string;
 };
 
 type SignVoteResponse = {
@@ -124,22 +124,13 @@ type SignVoteResponse = {
 };
 
 const signVoteRequestShape: SignVoteRequest = {
-    vote: {
-        amount: 1,
-        address: 'address',
-    },
-};
-
-const signUnvoteRequestShape: SignVoteRequest = {
-    unvote: {
-        amount: 1,
-        address: 'address',
-    },
+    votes: [],
+    unvotes: [],
 };
 
 const signTransactionRequestShape: SignTransactionRequest = {
-    amount: 1,
-    receiverAddress: 'address',
+    value: '1',
+    to: 'address',
 };
 
 const signMessageRequestShape: SignMessageRequest = {
@@ -367,16 +358,14 @@ class ArkConnectInPageProvider {
                 }
 
                 try {
-                    assertPositiveNonZero(request.amount);
+                    assertPositiveNumberLike(request.value);
 
-                    if (request.fee) {
-                        assertPositiveNonZero(request.fee);
+                    if (request.gasPrice) {
+                        assertPositiveNumberLike(request.gasPrice);
+                    }
 
-                        if (request.fee > 1) {
-                            throw new Error(
-                                `Fee cannot be greater than 1, received ${request.fee}`,
-                            );
-                        }
+                    if (request.gasLimit) {
+                        assertPositiveNumberLike(request.gasLimit);
                     }
                 } catch (error: unknown) {
                     reject({
@@ -403,6 +392,8 @@ class ArkConnectInPageProvider {
                 this._sendMessage(Messages.SIGN_TRANSACTION, {
                     ...request,
                     type: 'transfer',
+                    receiverAddress: request.to,
+                    amount: request.value,
                 });
             },
         );
@@ -411,10 +402,7 @@ class ArkConnectInPageProvider {
     signVote(request: SignVoteRequest) {
         return new Promise(
             (resolve: (data: SignVoteResponse) => void, reject: (error: ErrorResponse) => void) => {
-                if (
-                    !isValidObjectByType<SignVoteRequest>(request, signVoteRequestShape) &&
-                    !isValidObjectByType<SignVoteRequest>(request, signUnvoteRequestShape)
-                ) {
+                if (!isValidObjectByType<SignVoteRequest>(request, signVoteRequestShape)) {
                     reject({
                         domain: window.location.origin,
                         status: 'failed',
@@ -424,14 +412,12 @@ class ArkConnectInPageProvider {
                 }
 
                 try {
-                    if (request.fee) {
-                        assertPositiveNonZero(request.fee);
+                    if (request.gasPrice) {
+                        assertPositiveNumberLike(request.gasPrice);
+                    }
 
-                        if (request.fee > 1) {
-                            throw new Error(
-                                `Fee cannot be greater than 1, received ${request.fee}`,
-                            );
-                        }
+                    if (request.gasLimit) {
+                        assertPositiveNumberLike(request.gasLimit);
                     }
                 } catch (error: unknown) {
                     reject({
@@ -455,9 +441,12 @@ class ArkConnectInPageProvider {
 
                 window.addEventListener('message', eventListener, false);
 
+                const { votes, unvotes } = request;
+
                 this._sendMessage(Messages.SIGN_VOTE, {
-                    ...request,
-                    type: request.vote ? 'vote' : 'unvote',
+                    vote: votes.length > 0 ? { address: request.votes[0], amount: 0 } : undefined,
+                    unvote: unvotes.length > 0 ? { address: unvotes[0], amount: 0 } : undefined,
+                    type: votes.length > 0 ? 'vote' : 'unvote',
                 });
             },
         );

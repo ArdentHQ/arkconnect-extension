@@ -1,10 +1,11 @@
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { runtime } from 'webextension-polyfill';
-import { Contracts } from '@ardenthq/sdk-profiles';
-import { BigNumber } from '@ardenthq/sdk-helpers';
+import { runtime, windows } from 'webextension-polyfill';
 import { useTranslation } from 'react-i18next';
+import { useQuery } from 'react-query';
 import { ApproveLayout } from './ApproveLayout';
+import { BigNumber } from '@/lib/helpers';
+import { Contracts } from '@/lib/profiles';
 import { ActionBody } from '@/components/approve/ActionBody';
 import ApproveBody from '@/components/approve/ApproveBody';
 import ApproveFooter from '@/components/approve/ApproveFooter';
@@ -25,6 +26,8 @@ import { getNetworkCurrency } from '@/lib/utils/getActiveCoin';
 import { OneTimeEvents } from '@/OneTimeEventHandlers';
 import { ProfileData, ScreenName } from '@/lib/background/contracts';
 import constants from '@/constants';
+import { calculateGasFee } from '@/lib/hooks/useNetworkFees';
+import { WalletToken } from '@/lib/profiles/wallet-token';
 
 type Props = {
     abortReference: AbortController;
@@ -52,9 +55,10 @@ const ApproveTransaction = ({
         session,
         amount,
         receiverAddress,
-        fee: customFee,
-        memo,
+        gasPrice: customGasPrice,
+        gasLimit: customGasLimit,
         feeClass,
+        tokenAddress,
     } = location.state;
     const { profile } = useProfileContext();
     const { env } = useEnvironmentContext();
@@ -72,28 +76,90 @@ const ApproveTransaction = ({
     const withFiat = wallet.network().isLive();
     const isNative = session.domain === constants.APP_NAME;
 
+    const closeSidepanel = async () => {
+        const win = await windows.getCurrent();
+        if (win.id !== undefined) {
+            await runtime.sendMessage({ type: 'CLOSE_SIDEPANEL', data: { windowId: win.id } });
+        }
+    };
+
+    const dismissSidepanel = async () => {
+        if (location.state?.sidepanelWasOpen) {
+            navigate(-1);
+        } else {
+            await closeSidepanel();
+        }
+    };
+
+    const { data: token } = useQuery<WalletToken | undefined>(
+        ['approve-token', wallet?.address(), tokenAddress],
+        async () => {
+            if (!tokenAddress) return undefined;
+
+            let resolved = wallet.tokens().findByTokenAddress(tokenAddress);
+
+            if (!resolved) {
+                const collection = await wallet.client().tokenAddresses({
+                    addresses: [wallet.address()],
+                    minBalance: '0',
+                });
+
+                resolved = collection
+                    .items()
+                    .find((item) => item.token().address() === tokenAddress);
+
+                if (resolved) {
+                    wallet.tokens().push(resolved);
+                }
+            }
+
+            return resolved;
+        },
+        { enabled: !!wallet && !!tokenAddress, staleTime: 0 },
+    );
+    const isTokenTransfer = !!tokenAddress;
+    const tokenSymbol = token ? token.token().displaySymbol() : undefined;
+    const amountTicker = isTokenTransfer ? (tokenSymbol ?? '') : coin;
+
     const {
         formValuesLoaded,
         resetForm,
         submitForm,
-        values: { fee, total, hasHigherCustomFee, hasLowerCustomFee },
+        values: { gasPrice, gasLimit, total, hasHigherCustomFee, hasLowerCustomFee },
     } = useSendTransferForm(wallet, {
         session,
         amount,
         receiverAddress,
-        customFee,
-        memo,
+        customGasPrice,
+        customGasLimit,
+        tokenAddress,
     });
 
+    const fee = calculateGasFee(gasPrice, gasLimit);
     const [showHigherCustomFeeBanner, setShowHigherCustomFeeBanner] = useState(true);
 
     useEffect(() => {
+        if (isTokenTransfer) {
+            if (BigNumber.make(fee).isGreaterThan(wallet.balance())) {
+                setError(t('PAGES.APPROVE.FEEDBACK.INSUFFICIENT_BALANCE'));
+                return;
+            }
+
+            if (token && BigNumber.make(amount).isGreaterThan(token.balance())) {
+                setError(t('PAGES.APPROVE.FEEDBACK.INSUFFICIENT_BALANCE'));
+                return;
+            }
+
+            setError(undefined);
+            return;
+        }
+
         if (BigNumber.make(amount).plus(fee).isGreaterThan(wallet.balance())) {
             setError(t('PAGES.APPROVE.FEEDBACK.INSUFFICIENT_BALANCE'));
         } else {
             setError(undefined);
         }
-    }, [wallet, fee, amount]);
+    }, [wallet, fee, amount, isTokenTransfer, token]);
 
     const reject = (message: string = t('PAGES.APPROVE.FEEDBACK.SIGN_TRANSACTION_DENIED')) => {
         runtime.sendMessage({
@@ -125,17 +191,18 @@ const ApproveTransaction = ({
             const response = await submitForm(abortReference);
 
             const transaction = {
-                id: response.id as string,
+                id: response.hash as string,
                 exchangeCurrency: wallet.exchangeCurrency() ?? 'USD',
-                sender: response.sender as string,
-                receiver: response.recipient as string,
-                memo: response.data?.vendorField as string,
-                amount: response.amount as number,
-                convertedAmount: convert(response.amount),
+                sender: response.from as string,
+                receiver: isTokenTransfer ? receiverAddress : (response.to as string),
+                amount: isTokenTransfer ? amount : (response.amount as number),
+                convertedAmount: isTokenTransfer ? undefined : convert(response.amount),
                 fee: response.fee as number,
                 convertedFee: convert(response.fee),
-                total: response.total as number,
-                convertedTotal: convert(response.total),
+                total: isTokenTransfer ? undefined : (response.total as number),
+                convertedTotal: isTokenTransfer ? undefined : convert(response.total),
+                tokenAddress: isTokenTransfer ? tokenAddress : undefined,
+                tokenSymbol: tokenSymbol,
             };
 
             if (wallet.isLedger()) {
@@ -162,6 +229,7 @@ const ApproveTransaction = ({
                     transaction,
                     walletId: wallet.id(),
                     windowId: location.state?.windowId,
+                    sidepanelWasOpen: location.state?.sidepanelWasOpen,
                     walletNetwork: wallet.network().isTest()
                         ? WalletNetwork.DEVNET
                         : WalletNetwork.MAINNET,
@@ -185,9 +253,10 @@ const ApproveTransaction = ({
                 path: ScreenName.SendTransfer,
                 data: {
                     amount,
-                    memo,
-                    fee: customFee,
+                    gasPrice: customGasPrice,
+                    gasLimit: customGasLimit,
                     receiverAddress,
+                    tokenAddress,
                 },
             });
             loadingModal.close();
@@ -201,19 +270,32 @@ const ApproveTransaction = ({
 
         reject();
 
-        if (location.state.windowId) {
-            await removeWindowInstance(location.state?.windowId, 100);
-        }
         loadingModal.close();
 
-        const params = new URLSearchParams({
-            receiverAddress,
-            memo,
-            amount,
-            fee: customFee,
-            feeClass,
-        });
-        isNative ? navigate(`/transaction/send?${params.toString()}`) : navigate('/');
+        if (location.state.windowId) {
+            await removeWindowInstance(location.state?.windowId, 100);
+            const params = new URLSearchParams({
+                receiverAddress,
+                amount,
+                gasPrice: customGasPrice,
+                gasLimit: customGasLimit,
+                feeClass,
+                ...(tokenAddress ? { token: tokenAddress } : {}),
+            });
+            navigate(isNative ? `/transaction/send?${params.toString()}` : '/');
+        } else if (isNative) {
+            const params = new URLSearchParams({
+                receiverAddress,
+                amount,
+                gasPrice: customGasPrice,
+                gasLimit: customGasLimit,
+                feeClass,
+                ...(tokenAddress ? { token: tokenAddress } : {}),
+            });
+            navigate(`/transaction/send?${params.toString()}`);
+        } else {
+            await dismissSidepanel();
+        }
     };
 
     return (
@@ -222,7 +304,7 @@ const ApproveTransaction = ({
             appLogo={session.logo}
             footer={
                 <ApproveFooter
-                    disabled={!!error || !formValuesLoaded}
+                    disabled={!!error || !formValuesLoaded || (isTokenTransfer && !token)}
                     onSubmit={onSubmit}
                     onCancel={onCancel}
                     isNative={isNative}
@@ -239,18 +321,18 @@ const ApproveTransaction = ({
             <ApproveBody header={t('PAGES.APPROVE.SENDING_WITH')} wallet={wallet} error={error}>
                 <ActionBody
                     isApproved={false}
-                    showFiat={withFiat}
+                    showFiat={withFiat && !isTokenTransfer}
                     amount={amount}
-                    memo={memo}
-                    amountTicker={coin}
-                    convertedAmount={convert(amount)}
+                    amountTicker={amountTicker}
+                    feeTicker={isTokenTransfer ? coin : undefined}
+                    convertedAmount={isTokenTransfer ? undefined : convert(amount)}
                     exchangeCurrency={exchangeCurrency}
                     network={getNetworkCurrency(wallet.network())}
                     fee={fee}
-                    convertedFee={convert(fee)}
+                    convertedFee={convert(+fee)}
                     receiver={receiverAddress}
-                    totalAmount={total}
-                    convertedTotalAmount={convert(total)}
+                    totalAmount={isTokenTransfer ? undefined : total}
+                    convertedTotalAmount={isTokenTransfer ? undefined : convert(total)}
                     hasHigherCustomFee={hasHigherCustomFee}
                     hasLowerCustomFee={hasLowerCustomFee}
                 />

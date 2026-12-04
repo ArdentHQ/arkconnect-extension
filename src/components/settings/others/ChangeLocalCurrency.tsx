@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useEffect } from 'react';
-import { Contracts } from '@ardenthq/sdk-profiles';
 import { useTranslation } from 'react-i18next';
+import { Contracts } from '@/lib/profiles';
 import SubPageLayout, { SettingsRowItem } from '@/components/settings/SubPageLayout';
 import { Icon } from '@/shared/components';
 import { Currency, general } from '@/lib/data/general';
@@ -15,7 +15,7 @@ const ChangeLocalCurrency = () => {
     const toast = useToast();
     const navigate = useNavigate();
     const { profile } = useProfileContext();
-    const { persist, env } = useEnvironmentContext();
+    const { persist } = useEnvironmentContext();
     const currency = profile.settings().get<string>(Contracts.ProfileSetting.ExchangeCurrency);
 
     const changeCurrency = async (currency: Currency) => {
@@ -23,7 +23,7 @@ const ChangeLocalCurrency = () => {
         await persist();
 
         try {
-            await env.exchangeRates().syncAll(profile, 'ARK');
+            await profile.exchangeRates().syncAll(profile, 'ARK');
         } catch {
             // exchange rate data is display-only so continue without pricing
         }
@@ -51,7 +51,7 @@ const ChangeLocalCurrency = () => {
 
     return (
         <SubPageLayout title={t('PAGES.SETTINGS.CHANGE_LOCAL_CURRENCY')} withStickyHeader>
-            <div className='w-full overflow-hidden rounded-2xl bg-white py-2 dark:bg-subtle-black'>
+            <div className='dark:bg-subtle-black w-full overflow-hidden rounded-2xl bg-white py-2'>
                 {general.currencies.map((currencyItem) => (
                     <SettingsRowItem
                         key={currencyItem.value}

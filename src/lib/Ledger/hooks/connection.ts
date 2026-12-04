@@ -1,11 +1,9 @@
-import { Coins } from '@ardenthq/sdk';
-import { Contracts } from '@ardenthq/sdk-profiles';
 import { Options } from 'p-retry';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-
 import { useTranslation } from 'react-i18next';
 import { connectionReducer, defaultConnectionState } from './connection.state';
 import { useLedgerImport } from './import';
+import { Contracts } from '@/lib/profiles';
 import { useLedgerContext } from '@/lib/Ledger/Ledger';
 import { persistLedgerConnection } from '@/lib/Ledger/utils/connection';
 import { closeDevices, isLedgerTransportSupported, openTransport } from '@/lib/Ledger/transport';
@@ -38,11 +36,10 @@ export const useLedgerConnection = () => {
     }, []);
 
     const handleLedgerConnectionError = useCallback(
-        async (error: LedgerConnectionError, coin: Coins.Coin) => {
+        async (error: LedgerConnectionError) => {
             try {
                 await disconnect();
                 await resetConnectionState();
-                await coin.ledger().disconnect();
             } catch (error) {
                 useSentryException(error);
             }
@@ -83,38 +80,28 @@ export const useLedgerConnection = () => {
         [dispatch],
     );
 
-    const connect = useCallback(
-        async (
-            profile: Contracts.IProfile,
-            coin: string,
-            network: string,
-            retryOptions?: Options,
-        ) => {
-            const coinInstance = profile.coins().set(coin, network);
+    const connect = useCallback(async (profile: Contracts.IProfile, retryOptions?: Options) => {
+        if (!isLedgerTransportSupported()) {
+            void handleLedgerConnectionError({ message: 'COMPATIBILITY_ERROR' });
+            return;
+        }
 
-            if (!isLedgerTransportSupported()) {
-                handleLedgerConnectionError({ message: 'COMPATIBILITY_ERROR' }, coinInstance);
-                return;
-            }
+        const options = retryOptions || { factor: 1, randomize: false, retries: 50 };
 
-            const options = retryOptions || { factor: 1, randomize: false, retries: 50 };
+        dispatch({ type: 'waiting' });
+        abortRetryReference.current = false;
 
-            dispatch({ type: 'waiting' });
-            abortRetryReference.current = false;
-
-            try {
-                await persistLedgerConnection({
-                    coin: coinInstance,
-                    hasRequestedAbort: () => abortRetryReference.current,
-                    options,
-                });
-                dispatch({ type: 'connected' });
-            } catch (connectError: any) {
-                handleLedgerConnectionError(connectError, coinInstance);
-            }
-        },
-        [],
-    );
+        try {
+            await persistLedgerConnection({
+                hasRequestedAbort: () => abortRetryReference.current,
+                ledgerService: profile.ledger(),
+                options,
+            });
+            dispatch({ type: 'connected' });
+        } catch (connectError: any) {
+            void handleLedgerConnectionError(connectError);
+        }
+    }, []);
 
     const setBusy = useCallback(() => dispatch({ type: 'busy' }), []);
     const setIdle = useCallback(() => dispatch({ type: 'connected' }), []);

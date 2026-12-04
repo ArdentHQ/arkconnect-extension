@@ -1,8 +1,7 @@
-import { Networks, Services } from '@ardenthq/sdk';
-import { Contracts } from '@ardenthq/sdk-profiles';
 import { useEffect, useState } from 'react';
 import { runtime } from 'webextension-polyfill';
 import { useFees } from './useFees';
+import { Contracts } from '@/lib/profiles';
 import { useEnvironmentContext } from '@/lib/context/Environment';
 import { precisionRound } from '@/lib/utils/precisionRound';
 import { handleBroadcastError, withAbortPromise } from '@/lib/utils/transactionHelpers';
@@ -13,18 +12,23 @@ import { useLedgerContext } from '@/lib/Ledger';
 import { ApproveActionType } from '@/pages/Approve';
 import * as WalletStore from '@/lib/store/wallet';
 import * as SessionStore from '@/lib/store/session';
+import { Network } from '@/lib/mainsail/network';
+import { TransactionInputs } from '@/lib/mainsail/transaction.contract';
+import { calculateGasFee, GasLimit } from '@/lib/hooks/useNetworkFees';
+import { BigNumber } from '@/lib/helpers';
+import type { BroadcastResult } from '@/lib/background/extension.wallet';
 
 interface SendVoteForm {
     senderAddress: string;
-    fee: number;
-    hasHigherCustomFee: number | null;
-    hasLowerCustomFee: number | null;
+    gasPrice: string;
+    gasLimit: string;
+    hasHigherCustomFee: string | null;
+    hasLowerCustomFee: string | null;
     remainingBalance: number;
-    amount: number;
-    network?: Networks.Network;
+    amount: string;
+    network?: Network;
     vote: Contracts.VoteRegistryItem | null;
     unvote: Contracts.VoteRegistryItem | null;
-    customFee?: number;
 }
 
 type VoteDelegateProperties = {
@@ -38,16 +42,18 @@ type ApproveVoteRequest = {
     vote: VoteDelegateProperties;
     unvote: VoteDelegateProperties;
     tabId: number;
-    customFee?: number;
+    customGasPrice?: string;
+    customGasLimit?: string;
 };
 
 const defaultState = {
     senderAddress: '',
-    fee: 0,
+    gasPrice: '',
+    gasLimit: '',
     remainingBalance: 0,
     hasHigherCustomFee: null,
     hasLowerCustomFee: null,
-    amount: 0,
+    amount: '0',
     vote: null,
     unvote: null,
 };
@@ -65,10 +71,9 @@ const prepareLedger = async (wallet: Contracts.IReadWriteWallet) => {
 };
 
 export const useVoteForm = (wallet: Contracts.IReadWriteWallet, request: ApproveVoteRequest) => {
-    const { env } = useEnvironmentContext();
     const { profile } = useProfileContext();
     const { onError } = useErrorHandlerContext();
-    const { calculateAvgFee, calculateMaxFee, calculateMinFee } = useFees();
+    const { getGasPrices } = useFees();
     const [loading, setLoading] = useState(true);
     const [formValues, setFormValues] = useState<SendVoteForm>(defaultState);
     const { persist } = useEnvironmentContext();
@@ -80,21 +85,22 @@ export const useVoteForm = (wallet: Contracts.IReadWriteWallet, request: Approve
     };
 
     const submitForm = async (abortReference: AbortController) => {
-        const { fee, vote, unvote } = formValues;
+        const { gasLimit, gasPrice, vote, unvote } = formValues;
 
         const data = {
-            fee: +fee,
+            gasLimit,
+            gasPrice,
             data: {
                 unvotes: unvote && [
                     {
                         amount: unvote.amount,
-                        id: unvote.wallet?.governanceIdentifier(),
+                        id: unvote.wallet?.address(),
                     },
                 ],
                 votes: vote && [
                     {
                         amount: vote.amount,
-                        id: vote.wallet?.governanceIdentifier(),
+                        id: vote.wallet?.address(),
                     },
                 ],
             },
@@ -107,7 +113,7 @@ export const useVoteForm = (wallet: Contracts.IReadWriteWallet, request: Approve
                 abortConnectionRetry,
             )(prepareLedger(wallet));
 
-            const voteTransactionInput: Services.TransactionInputs = {
+            const voteTransactionInput: TransactionInputs = {
                 ...data,
                 signatory,
             };
@@ -122,13 +128,16 @@ export const useVoteForm = (wallet: Contracts.IReadWriteWallet, request: Approve
 
             return {
                 ...transaction.toObject(),
-                amount: transaction.amount().toString(),
+                amount: transaction.value().toString(),
                 fee: transaction.fee(),
                 total: transaction.total(),
             };
         }
 
-        const { transaction, response, error } = await runtime.sendMessage({
+        const { transaction, response, error } = await runtime.sendMessage<
+            unknown,
+            BroadcastResult & { error?: string }
+        >({
             type: 'SEND_VOTE',
             data,
         });
@@ -144,29 +153,21 @@ export const useVoteForm = (wallet: Contracts.IReadWriteWallet, request: Approve
 
     const getVote = async () => {
         try {
-            env.delegates().all(wallet.network().coin(), wallet.network().id());
+            profile.validators().all(wallet.network().id());
         } catch {
-            await env.delegates().sync(profile, wallet.network().coin(), wallet.network().id());
+            await profile.validators().sync(wallet.network().id());
         }
         const vote = request.vote && {
             amount: request.vote?.amount,
-            wallet: env
-                .delegates()
-                .findByAddress(
-                    wallet.network().coin(),
-                    wallet.network().id(),
-                    request.vote?.address,
-                ),
+            wallet: profile
+                .validators()
+                .findByAddress(wallet.network().id(), request.vote?.address),
         };
         const unvote = request.unvote && {
             amount: request.unvote?.amount,
-            wallet: env
-                .delegates()
-                .findByAddress(
-                    wallet.network().coin(),
-                    wallet.network().id(),
-                    request.unvote?.address,
-                ),
+            wallet: profile
+                .validators()
+                .findByAddress(wallet.network().id(), request.unvote?.address),
         };
         return { vote, unvote };
     };
@@ -181,37 +182,33 @@ export const useVoteForm = (wallet: Contracts.IReadWriteWallet, request: Approve
                 await profile.sync();
                 await persist();
 
-                const averageFee = await calculateAvgFee({
-                    coin: wallet.network().coin(),
+                const { min, avg, max } = await getGasPrices({
                     network: wallet.network().id(),
-                    type: ApproveActionType.VOTE,
+                    type: ApproveActionType.TRANSACTION,
                 });
 
-                const maxFee = await calculateMaxFee({
-                    coin: wallet.network().coin(),
-                    network: wallet.network().id(),
-                    type: ApproveActionType.VOTE,
-                });
+                const { customGasLimit, customGasPrice } = request;
 
-                const minFee = await calculateMinFee({
-                    coin: wallet.network().coin(),
-                    network: wallet.network().id(),
-                    type: ApproveActionType.VOTE,
-                });
+                const hasCustomFee = !!(customGasLimit && customGasPrice);
 
-                const fee = request.customFee ?? averageFee;
+                const defaultGasLimit = GasLimit.vote.toString();
+
+                const customFee = BigNumber.make(calculateGasFee(customGasPrice, customGasLimit));
+                const maxFee = BigNumber.make(calculateGasFee(max.toString(), defaultGasLimit));
+                const minFee = BigNumber.make(calculateGasFee(min.toString(), defaultGasLimit));
 
                 const { vote, unvote } = await getVote();
 
                 setFormValues((prevFormValues) => ({
                     ...prevFormValues,
                     senderAddress: wallet.address(),
-                    remainingBalance: wallet.balance(),
-                    fee,
+                    remainingBalance: wallet.balance().toNumber(),
+                    gasPrice: customGasPrice ?? avg.toString(),
+                    gasLimit: customGasLimit ?? defaultGasLimit,
                     hasHigherCustomFee:
-                        request.customFee && request.customFee > maxFee ? maxFee : null,
+                        hasCustomFee && customFee.isGreaterThan(maxFee) ? maxFee.toString() : null,
                     hasLowerCustomFee:
-                        request.customFee && request.customFee < minFee ? minFee : null,
+                        hasCustomFee && customFee.isLessThan(minFee) ? minFee.toString() : null,
                     vote: vote,
                     unvote: unvote,
                 }));
@@ -233,13 +230,15 @@ export const useVoteForm = (wallet: Contracts.IReadWriteWallet, request: Approve
     }, [wallet]);
 
     useEffect(() => {
-        const remaining = formValues.remainingBalance - formValues.fee;
+        const remaining = BigNumber.make(formValues.remainingBalance).minus(
+            calculateGasFee(formValues.gasPrice, formValues.gasLimit),
+        );
 
         setFormValues((prevFormValues) => ({
             ...prevFormValues,
-            amount: precisionRound(remaining, 8),
+            amount: precisionRound(remaining.toNumber(), 8).toString(),
         }));
-    }, [formValues.fee]);
+    }, [formValues.gasPrice, formValues.gasLimit]);
 
     return {
         formValues,
@@ -248,7 +247,8 @@ export const useVoteForm = (wallet: Contracts.IReadWriteWallet, request: Approve
         submitForm,
         loading,
         values: {
-            fee: formValues.fee,
+            gasPrice: formValues.gasPrice,
+            gasLimit: formValues.gasLimit,
             vote: formValues.vote,
             unvote: formValues.unvote,
             hasHigherCustomFee: formValues.hasHigherCustomFee,

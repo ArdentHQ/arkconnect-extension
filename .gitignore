@@ -41,3 +41,10 @@ build.zip
 # Tests
 /coverage
 .coverage
+
+# WXT
+.wxt
+web-ext.config.ts
+
+# airc
+CLAUDE.local.md

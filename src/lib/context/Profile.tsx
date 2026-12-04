@@ -1,8 +1,9 @@
 import { createContext, ReactNode, useContext, useEffect, useState } from 'react';
-import { Contracts } from '@ardenthq/sdk-profiles';
 import { runtime } from 'webextension-polyfill';
+import { BigNumber } from '../helpers';
 import { useEnvironmentContext } from './Environment';
 import { useErrorHandlerContext } from './ErrorHandler';
+import { Contracts } from '@/lib/profiles';
 import * as SessionStore from '@/lib/store/session';
 import * as WalletStore from '@/lib/store/wallet';
 
@@ -15,7 +16,7 @@ interface Context {
     profile: Contracts.IProfile;
     initProfile: () => Promise<void>;
     importProfile: (profileData: string) => Promise<Contracts.IProfile>;
-    convertedBalance?: number;
+    convertedBalance?: BigNumber;
     isProfileReady: boolean;
 }
 
@@ -57,7 +58,10 @@ export const ProfileProvider = ({ children }: Properties) => {
 
     const restoreProfile = async () => {
         try {
-            const { data, envData } = await runtime.sendMessage({
+            const { data, envData } = await runtime.sendMessage<
+                unknown,
+                { data?: string; envData?: object }
+            >({
                 type: 'GET_DATA',
             });
 
@@ -82,8 +86,7 @@ export const ProfileProvider = ({ children }: Properties) => {
         await updateStoreWallets({ profile });
 
         const sessions = profile.settings().get(ProfileData.Sessions) as
-            | SessionStore.SessionEntries
-            | undefined;
+            SessionStore.SessionEntries | undefined;
 
         if (sessions) {
             await dispatch(SessionStore.sessionsLoaded(sessions));
@@ -121,18 +124,17 @@ export const ProfileProvider = ({ children }: Properties) => {
         await env.profiles().restore(newProfile);
         await newProfile.sync();
 
-        // CryptoCompare free tier is gone; migrate once and persist
-        if (
-            newProfile.settings().get(Contracts.ProfileSetting.MarketProvider) === 'cryptocompare'
-        ) {
-            newProfile.settings().set(Contracts.ProfileSetting.MarketProvider, 'coingecko');
+        const marketProvider = newProfile.settings().get(Contracts.ProfileSetting.MarketProvider);
+
+        if (marketProvider === 'cryptocompare' || marketProvider === 'coingecko') {
+            newProfile.settings().set(Contracts.ProfileSetting.MarketProvider, 'arkpricing');
             await env.persist();
         }
 
         await env.wallets().syncByProfile(newProfile);
 
         try {
-            await env.exchangeRates().syncAll(newProfile, 'ARK');
+            await newProfile.exchangeRates().syncAll(newProfile, 'ARK');
         } catch {
             // exchange rate data is display-only so continue without pricing
         }

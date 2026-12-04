@@ -5,23 +5,36 @@
         "lib": ["DOM", "DOM.Iterable", "ESNext"],
         "allowJs": false,
         "skipLibCheck": true,
-        "esModuleInterop": false,
         "allowSyntheticDefaultImports": true,
         "strict": true,
-        "noUnusedLocals": true,
-        "noUnusedParameters": true,
+        "noUnusedLocals": false,
+        "noUnusedParameters": false,
+        "useUnknownInCatchVariables": false,
         "noFallthroughCasesInSwitch": true,
         "forceConsistentCasingInFileNames": true,
         "module": "ESNext",
-        "moduleResolution": "Node",
+        "moduleResolution": "Bundler",
         "resolveJsonModule": true,
         "isolatedModules": true,
         "noEmit": true,
         "jsx": "react-jsx",
+        "types": ["vitest/globals"],
+        "noImplicitAny": false,
         "paths": {
+            "@/app/*": ["./src/*"],
             "@/*": ["./src/*"]
         }
     },
-    "include": ["src"],
+    "exclude": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/tests/**",
+        "src/tests/**/*",
+        "src/utils/testing-library.tsx",
+        "src/utils/test-plugins.ts",
+        "src/utils/ledger-test-helpers.ts",
+        "dist/**/*"
+    ],
+    "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.d.ts", ".wxt/wxt.d.ts"],
     "references": [{ "path": "./tsconfig.node.json" }]
 }

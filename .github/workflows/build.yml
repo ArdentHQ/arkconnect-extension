@@ -21,14 +21,12 @@ jobs:
               with:
                   ref: ${{ github.head_ref }}
 
-            - uses: pnpm/action-setup@v4
-              with:
-                  version: 9
+            - uses: pnpm/action-setup@v6
 
             - name: Install Node.js
               uses: actions/setup-node@v4
               with:
-                  node-version: 20
+                  node-version: 24
 
             - name: Setup env
               run: cp .env.example .env

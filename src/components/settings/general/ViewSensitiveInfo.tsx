@@ -3,6 +3,7 @@ import { boolean, object, string } from 'yup';
 import { useFormik } from 'formik';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { PrivateKey } from '@arkecosystem/typescript-crypto';
 import YourPrivateKey from './YourPrivateKey';
 import SubPageLayout from '@/components/settings/SubPageLayout';
 import { Button, Checkbox, HeadingDescription, PasswordInput } from '@/shared/components';
@@ -61,18 +62,14 @@ const ViewSensitiveInfo = () => {
                     const mnemonic = await wallet.confirmKey().get(values.password);
                     // Validate mnemonic as it can be a non bip39 compliant string.
                     await profile.walletFactory().fromMnemonicWithBIP39({
-                        coin: wallet.network().coin(),
-                        network: wallet.network().id(),
                         mnemonic,
                     });
 
-                    const privateKeyDto = await wallet
-                        .privateKeyService()
-                        .fromMnemonic(mnemonic, { bip39: true });
+                    const privateKeyDto = PrivateKey.fromPassphrase(mnemonic);
 
                     setPrivateKey(privateKeyDto.privateKey);
                     setPassphrase(mnemonic);
-                } catch (error) {
+                } catch {
                     formikHelpers.setFieldError('password', t('MISC.INCORRECT_PASSWORD'));
                 }
             } catch (error) {

@@ -1,9 +1,8 @@
-import {
-    ExtendedConfirmedTransactionData,
-    ExtendedTransactionRecipient,
-} from '@ardenthq/sdk-profiles/distribution/esm/transaction.dto';
 import { IconDefinition } from '@/shared/components';
 import Amount from '@/components/wallet/Amount';
+import { ConfirmedTransactionData } from '@/lib/mainsail/confirmed-transaction.dto';
+import { MultiPaymentRecipient } from '@/lib/mainsail/confirmed-transaction.dto.contract';
+import { BigNumber } from '@/lib/helpers';
 
 export enum TransactionType {
     SEND = 'send',
@@ -12,7 +11,6 @@ export enum TransactionType {
     SWAP = 'swap',
     VOTE = 'vote',
     UNVOTE = 'unvote',
-    SECOND_SIGNATURE = 'second-signature',
     MULTISIGNATURE = 'multisignature',
     REGISTRATION = 'registration',
     RESIGNATION = 'resignation',
@@ -20,7 +18,7 @@ export enum TransactionType {
     MULTIPAYMENT = 'multipayment',
 }
 
-export const getType = (transaction: ExtendedConfirmedTransactionData): string => {
+export const getType = (transaction: ConfirmedTransactionData): string => {
     if (transaction.isMultiPayment()) {
         return TransactionType.MULTIPAYMENT;
     }
@@ -33,42 +31,34 @@ export const getType = (transaction: ExtendedConfirmedTransactionData): string =
             return TransactionType.RECEIVE;
         }
     }
-    if (transaction.isVoteCombination()) {
-        return TransactionType.SWAP;
-    }
     if (transaction.isVote()) {
         return TransactionType.VOTE;
     }
     if (transaction.isUnvote()) {
         return TransactionType.UNVOTE;
     }
-    if (transaction.isSecondSignature()) {
-        return TransactionType.SECOND_SIGNATURE;
-    }
-    if (transaction.isMultiSignatureRegistration()) {
-        return TransactionType.MULTISIGNATURE;
-    }
-    if (transaction.isDelegateRegistration()) {
+    if (transaction.isValidatorRegistration()) {
         return TransactionType.REGISTRATION;
     }
-    if (transaction.isDelegateResignation()) {
+    if (transaction.isValidatorResignation()) {
         return TransactionType.RESIGNATION;
     }
     return TransactionType.OTHER;
 };
 
 export const getUniqueRecipients = (
-    transaction: ExtendedConfirmedTransactionData,
-): ExtendedTransactionRecipient[] => {
-    const uniqueRecipients: ExtendedTransactionRecipient[] = [];
+    transaction: ConfirmedTransactionData,
+): MultiPaymentRecipient[] => {
+    const uniqueRecipients: MultiPaymentRecipient[] = [];
 
     transaction.recipients().forEach((recipient) => {
         const existingRecipientIndex = uniqueRecipients.findIndex(
             (r) => r.address === recipient.address,
         );
         if (existingRecipientIndex !== -1) {
-            uniqueRecipients[existingRecipientIndex].amount =
-                uniqueRecipients[existingRecipientIndex].amount + recipient.amount;
+            uniqueRecipients[existingRecipientIndex].amount = uniqueRecipients[
+                existingRecipientIndex
+            ].amount.plus(recipient.amount);
         } else {
             uniqueRecipients.push({ address: recipient.address, amount: recipient.amount });
         }
@@ -78,25 +68,28 @@ export const getUniqueRecipients = (
 };
 
 export const getAmountByAddress = (
-    recipients: ExtendedTransactionRecipient[],
+    recipients: MultiPaymentRecipient[],
     address?: string,
-): number => {
-    return recipients.find((recipient) => recipient.address === address)?.amount ?? 0;
+): BigNumber => {
+    return BigNumber.make(
+        recipients.find((recipient) => recipient.address === address)?.amount ?? 0,
+    );
 };
 
 export const getMultipaymentAmounts = (
-    recipients: ExtendedTransactionRecipient[],
+    recipients: MultiPaymentRecipient[],
     address: string = '',
-): { selfAmount: number; sentAmount: number } => {
+): { selfAmount: BigNumber; sentAmount: BigNumber } => {
     const selfAmount = getAmountByAddress(recipients, address);
-    const sentAmount = recipients.reduce((total, recipient) => total + recipient.amount, 0);
+    const sentAmount = recipients.reduce(
+        (total, recipient) => recipient.amount.plus(total),
+        BigNumber.ZERO,
+    );
 
-    return { selfAmount, sentAmount: sentAmount - selfAmount };
+    return { selfAmount, sentAmount: sentAmount.minus(selfAmount) };
 };
 
-export const getTransactionIcon = (
-    transaction: ExtendedConfirmedTransactionData,
-): IconDefinition => {
+export const getTransactionIcon = (transaction: ConfirmedTransactionData): IconDefinition => {
     const type = getType(transaction);
 
     if (type === TransactionType.MULTIPAYMENT) {
@@ -113,7 +106,7 @@ export const renderAmount = ({
     primaryCurrency,
     displayTooltip = true,
 }: {
-    value: number;
+    value: BigNumber;
     isNegative: boolean;
     showSign: boolean;
     primaryCurrency: string;

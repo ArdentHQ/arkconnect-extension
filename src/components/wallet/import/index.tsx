@@ -1,4 +1,3 @@
-import { Contracts } from '@ardenthq/sdk-profiles';
 import { FormikValues, useFormik } from 'formik';
 import { useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
@@ -6,13 +5,13 @@ import { runtime } from 'webextension-polyfill';
 import { useTranslation } from 'react-i18next';
 import EnterPassphrase from './EnterPassphrase';
 import ImportedWallet from './ImportedWallet';
+import { Contracts } from '@/lib/profiles';
 import { ValidationVariant } from '@/components/wallet/create';
 import SetupPassword from '@/components/settings/SetupPassword';
 import StepsNavigation, { Step } from '@/components/steps/StepsNavigation';
 import { useProfileContext } from '@/lib/context/Profile';
 import { HandleLoadingState } from '@/shared/components/handleStates/HandleLoadingState';
 import { useErrorHandlerContext } from '@/lib/context/ErrorHandler';
-import useActiveNetwork from '@/lib/hooks/useActiveNetwork';
 import useWalletImport from '@/lib/hooks/useWalletImport';
 import useLocaleCurrency from '@/lib/hooks/useLocalCurrency';
 import useLoadingModal from '@/lib/hooks/useLoadingModal';
@@ -51,7 +50,6 @@ const ImportNewWallet = () => {
     const { onError } = useErrorHandlerContext();
     const { importWallet } = useWalletImport({ profile });
     const { t } = useTranslation();
-    const activeNetwork = useActiveNetwork();
     const loadingModal = useLoadingModal({
         completedMessage: t('PAGES.IMPORT_NEW_WALLET.FEEDBACK.YOUR_WALLET_IS_READY'),
         loadingMessage: t('PAGES.IMPORT_NEW_WALLET.FEEDBACK.SETTING_UP_THE_WALLET'),
@@ -74,13 +72,11 @@ const ImportNewWallet = () => {
             }
 
             const lastVisitedPage = profile.settings().get(ProfileData.LastVisitedPage) as
-                | LastVisitedPage
-                | undefined;
+                LastVisitedPage | undefined;
 
             if (lastVisitedPage?.path === ScreenName.ImportWallet) {
                 if (lastVisitedPage.data.step > 0) {
                     const importedWallet = await importWallet({
-                        network: activeNetwork,
                         value: formik.values.enteredPassphrase,
                     });
 
@@ -107,7 +103,7 @@ const ImportNewWallet = () => {
         onSubmit: async (values: FormikValues, formikHelpers) => {
             loadingModal.setLoading();
 
-            const { error } = await runtime.sendMessage({
+            const { error } = await runtime.sendMessage<unknown, { error?: string }>({
                 type: 'IMPORT_WALLETS',
                 data: {
                     currency: defaultCurrency,

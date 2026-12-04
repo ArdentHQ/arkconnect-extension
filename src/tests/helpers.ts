@@ -1,8 +1,7 @@
-import { Base64 } from '@ardenthq/sdk-cryptography';
-import { Environment, StorageData } from '@ardenthq/sdk-profiles';
-
+import { Base64 } from '@ardenthq/arkvault-crypto';
 import fixtureData from '@/tests/fixtures/env/storage.json';
 import TestingPasswords from '@/tests/fixtures/env/testing-passwords.json';
+import { Environment, StorageData } from '@/lib/profiles';
 
 export const bootEnvironmentWithProfileFixtures = async ({
     env,
@@ -16,9 +15,8 @@ export const bootEnvironmentWithProfileFixtures = async ({
     const storageData: StorageData = { data: {}, profiles: {} };
 
     for (const id of ids) {
-        // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-        //@ts-ignore
-        const password: string = TestingPasswords?.profiles[id]?.password;
+        const profiles = TestingPasswords.profiles as Record<string, any>;
+        const password: string = profiles[id]?.password;
 
         const profileData = { id, ...fixtureProfiles[id] };
         let data = Base64.encode(JSON.stringify(profileData));
@@ -31,7 +29,7 @@ export const bootEnvironmentWithProfileFixtures = async ({
             await env.profiles().restore(passwordProtectedProfile);
             passwordProtectedProfile.auth().setPassword(password);
 
-            data = await env.profiles().export(passwordProtectedProfile, undefined, password);
+            data = await env.profiles().export(passwordProtectedProfile, password);
         }
 
         storageData.profiles[id] = {

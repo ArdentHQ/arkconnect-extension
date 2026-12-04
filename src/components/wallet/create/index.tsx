@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useFormik } from 'formik';
-import { Contracts } from '@ardenthq/sdk-profiles';
 import { useNavigate } from 'react-router-dom';
 import { runtime } from 'webextension-polyfill';
 import { useTranslation } from 'react-i18next';
 import ConfirmPassphrase from './ConfirmPassphrase';
 import GeneratePassphrase from './GeneratePassphrase';
+import { Contracts } from '@/lib/profiles';
 import SetupPassword from '@/components/settings/SetupPassword';
 import StepsNavigation, { Step } from '@/components/steps/StepsNavigation';
 import useToast from '@/lib/hooks/useToast';
@@ -56,7 +56,7 @@ const CreateNewWallet = () => {
     const { onError } = useErrorHandlerContext();
     const { profile, initProfile } = useProfileContext();
     const { defaultCurrency } = useLocaleCurrency();
-    const activeNetwork = useActiveNetwork();
+    const { activeNetwork } = useActiveNetwork();
     const [isGeneratingWallet, setIsGeneratingWallet] = useState(true);
     const [steps, setSteps] = useState<Step[]>([
         { component: GeneratePassphrase },
@@ -78,8 +78,7 @@ const CreateNewWallet = () => {
             const hasOnboarded = env.data().get(EnvironmentData.HasOnboarded);
 
             const lastVisitedPage = profile.settings().get(ProfileData.LastVisitedPage) as
-                | LastVisitedPage
-                | undefined;
+                LastVisitedPage | undefined;
 
             if (lastVisitedPage && lastVisitedPage.path === ScreenName.CreateWallet) {
                 setIsGeneratingWallet(true);
@@ -93,8 +92,6 @@ const CreateNewWallet = () => {
 
                 if (mnemonic && network && coin) {
                     const wallet = await profile.walletFactory().fromMnemonicWithBIP39({
-                        coin,
-                        network,
                         mnemonic,
                     });
 
@@ -146,7 +143,7 @@ const CreateNewWallet = () => {
                 return;
             }
 
-            const { error } = await runtime.sendMessage({
+            const { error } = await runtime.sendMessage<unknown, { error?: string }>({
                 type: 'IMPORT_WALLETS',
                 data: {
                     currency: defaultCurrency,
@@ -191,9 +188,7 @@ const CreateNewWallet = () => {
             .get<string>(Contracts.ProfileSetting.Bip39Locale, 'english');
 
         return profile.walletFactory().generate({
-            coin: activeNetwork.coin(),
             locale,
-            network: activeNetwork.id(),
             wordCount: activeNetwork.wordCount(),
         });
     };

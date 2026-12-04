@@ -1,13 +1,11 @@
 import retry, { AbortError, Options } from 'p-retry';
-import { Coins } from '@ardenthq/sdk';
 import { formatLedgerDerivationPath } from './format-ledger-derivation-path';
-import { hasRequiredAppVersion } from './validation';
+import { LedgerService } from '@/lib/mainsail/ledger.service';
 
-const accessLedgerDevice = async (coin: Coins.Coin) => {
+const accessLedgerDevice = async (ledgerService: LedgerService) => {
     try {
-        await coin.__construct();
-        await coin.ledger().connect();
-    } catch (error: any) {
+        await ledgerService.connect();
+    } catch (error) {
         // If the device is open, continue normally.
         // Can be triggered when the user retries ledger connection.
         if (error.message !== 'The device is already open.') {
@@ -16,27 +14,22 @@ const accessLedgerDevice = async (coin: Coins.Coin) => {
     }
 };
 
-const accessLedgerApp = async ({ coin }: { coin: Coins.Coin }) => {
-    await accessLedgerDevice(coin);
+const accessLedgerApp = async ({ ledgerService }: { ledgerService: LedgerService }) => {
+    await accessLedgerDevice(ledgerService);
 
-    if (!(await hasRequiredAppVersion(coin))) {
-        throw new Error('VERSION_ERROR');
-    }
-
-    // Ensure that the app is accessible.
-    await coin.ledger().getPublicKey(
+    await ledgerService.getPublicKey(
         formatLedgerDerivationPath({
-            coinType: coin.config().get<number>('network.constants.slip44'),
+            coinType: ledgerService.slip44(),
         }),
     );
 };
 
 export const persistLedgerConnection = async ({
-    coin,
+    ledgerService,
     options,
     hasRequestedAbort,
 }: {
-    coin: Coins.Coin;
+    ledgerService: LedgerService;
     options: Options;
     hasRequestedAbort: () => boolean;
 }) => {
@@ -46,8 +39,14 @@ export const persistLedgerConnection = async ({
         }
 
         try {
-            await accessLedgerApp({ coin });
-        } catch (error: any) {
+            await accessLedgerApp({ ledgerService });
+        } catch (error) {
+            // Delay retry if an operation is in progress.
+            // Error: InvalidStateError: An operation that changes the device state is in progress.
+            if (error?.message?.includes?.('in progress')) {
+                await new Promise((resolve) => setTimeout(resolve, 1000));
+            }
+
             // Abort on version error or continue retrying access.
             if (error.message === 'VERSION_ERROR') {
                 throw new AbortError('VERSION_ERROR');

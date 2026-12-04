@@ -1,7 +1,8 @@
-import { LedgerTransportFactory } from '@ardenthq/sdk-ledger';
-import { Contracts } from '@ardenthq/sdk';
+import { Contracts } from '@/lib/mainsail';
+import { LedgerTransportFactory } from '@/lib/Ledger/ledger.transport.factory';
 
-const supportedTransport = async () => new LedgerTransportFactory().supportedTransport();
+export const supportedTransport = async () =>
+    await new LedgerTransportFactory().supportedTransport();
 
 export const closeDevices = async () => {
     const transport = await supportedTransport();

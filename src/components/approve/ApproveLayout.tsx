@@ -1,7 +1,7 @@
 import cn from 'classnames';
-import { Contracts } from '@ardenthq/sdk-profiles';
 import { useTranslation } from 'react-i18next';
 import { FeeBanner } from './CustomFeeAlerts.blocks';
+import { Contracts } from '@/lib/profiles';
 import RequestedBy from '@/shared/components/actions/RequestedBy';
 
 export const ApproveLayout = ({
@@ -24,8 +24,8 @@ export const ApproveLayout = ({
     className?: string;
     showHigherCustomFeeBanner?: boolean;
     setShowHigherCustomFeeBanner?: (value: boolean) => void;
-    hasHigherCustomFee?: number | null;
-    hasLowerCustomFee?: number | null;
+    hasHigherCustomFee?: string | null;
+    hasLowerCustomFee?: string | null;
     wallet?: Contracts.IReadWriteWallet;
     containerClassName?: string;
 }) => {

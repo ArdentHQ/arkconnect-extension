@@ -1,12 +1,10 @@
-import { Contracts, Environment } from '@ardenthq/sdk-profiles';
+import { Contracts, Environment } from '@/lib/profiles';
 
 import { EnvironmentData } from '@/lib/background/contracts';
 import { getDefaultAlias } from '@/lib/utils/getDefaultAlias';
 import { seededAddressBook } from '@/lib/data/addressBook';
 
 type TestingAddress = {
-    coin: string;
-    network: string;
     mnemonic: string;
 };
 
@@ -24,8 +22,7 @@ const getTestingAddresses = (): TestingAddress[] => {
     const addresses: TestingAddress[] = [];
 
     for (const passphrase of passphrases) {
-        addresses.push({ coin: 'ARK', network: 'ark.mainnet', mnemonic: passphrase });
-        addresses.push({ coin: 'ARK', network: 'ark.devnet', mnemonic: passphrase });
+        addresses.push({ mnemonic: passphrase });
     }
     return addresses;
 };
@@ -51,12 +48,16 @@ export const createTestProfile = async ({ env }: { env: Environment }): Promise<
 
     profile.auth().setPassword(password);
     profile.settings().set(Contracts.ProfileSetting.ExchangeCurrency, 'USD');
-    profile.settings().set(Contracts.ProfileSetting.MarketProvider, 'coingecko');
 
     const walletFixtures = getTestingAddresses();
 
     for (const fixtureWallet of walletFixtures) {
-        const wallet = await profile.walletFactory().fromMnemonicWithBIP39(fixtureWallet);
+        let wallet;
+        try {
+            wallet = await profile.walletFactory().fromMnemonicWithBIP39(fixtureWallet);
+        } catch {
+            wallet = await profile.walletFactory().fromSecret({ secret: fixtureWallet.mnemonic });
+        }
 
         wallet.mutator().alias(getDefaultAlias({ profile, network: wallet.network() }));
 

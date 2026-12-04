@@ -1,9 +1,9 @@
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { runtime } from 'webextension-polyfill';
-import { Contracts } from '@ardenthq/sdk-profiles';
+import { runtime, windows } from 'webextension-polyfill';
 import { useTranslation } from 'react-i18next';
 import { ApproveLayout } from './ApproveLayout';
+import { Contracts } from '@/lib/profiles';
 import ApproveBody from '@/components/approve/ApproveBody';
 import ApproveFooter from '@/components/approve/ApproveFooter';
 import ApproveHeader from '@/components/approve/ApproveHeader';
@@ -24,6 +24,8 @@ import { ActionBody } from '@/components/approve/ActionBody';
 import { getNetworkCurrency } from '@/lib/utils/getActiveCoin';
 import { ProfileData, ScreenName } from '@/lib/background/contracts';
 import constants from '@/constants';
+import { calculateGasFee } from '@/lib/hooks/useNetworkFees';
+import { BigNumber } from '@/lib/helpers';
 
 type Props = {
     abortReference: AbortController;
@@ -50,19 +52,41 @@ const ApproveVote = ({ abortReference, approveWithLedger, wallet, closeLedgerScr
         ticker: wallet.currency(),
     });
     const { waitUntilLedgerIsConnected } = useWaitForConnectedDevice();
-    const { fee: customFee, feeClass, session } = location.state;
+    const {
+        gasLimit: customGasLimit,
+        gasPrice: customGasPrice,
+        feeClass,
+        session,
+    } = location.state;
     const [showHigherCustomFeeBanner, setShowHigherCustomFeeBanner] = useState(true);
     const isNative = session.domain === constants.APP_NAME;
+
+    const closeSidepanel = async () => {
+        const win = await windows.getCurrent();
+        if (win.id !== undefined) {
+            await runtime.sendMessage({ type: 'CLOSE_SIDEPANEL', data: { windowId: win.id } });
+        }
+    };
+
+    const dismissSidepanel = async () => {
+        if (location.state?.sidepanelWasOpen) {
+            navigate(-1);
+        } else {
+            await closeSidepanel();
+        }
+    };
 
     const {
         resetForm,
         submitForm,
         loading,
-        values: { fee, vote, unvote, hasHigherCustomFee, hasLowerCustomFee },
-    } = useVoteForm(wallet, { customFee, ...state });
+        values: { gasPrice, gasLimit, vote, unvote, hasHigherCustomFee, hasLowerCustomFee },
+    } = useVoteForm(wallet, { customGasPrice, customGasLimit, ...state });
+
+    const fee = calculateGasFee(gasPrice, gasLimit);
 
     useEffect(() => {
-        if (wallet.balance() < fee) {
+        if (BigNumber.make(wallet.balance()).isLessThan(fee)) {
             setError(t('PAGES.APPROVE.FEEDBACK.INSUFFICIENT_BALANCE'));
         } else {
             setError(undefined);
@@ -132,8 +156,8 @@ const ApproveVote = ({ abortReference, approveWithLedger, wallet, closeLedgerScr
             }
 
             const voteInfo = {
-                id: res.id as string,
-                sender: res.sender as string,
+                id: res.hash as string,
+                sender: res.from as string,
                 voteAddress: vote?.wallet?.address(),
                 voteName: vote?.wallet?.username(),
                 votePublicKey: vote?.wallet?.publicKey(),
@@ -164,6 +188,7 @@ const ApproveVote = ({ abortReference, approveWithLedger, wallet, closeLedgerScr
                 state: {
                     vote: voteInfo,
                     windowId: location.state?.windowId,
+                    sidepanelWasOpen: location.state?.sidepanelWasOpen,
                     walletNetwork: wallet.network().isTest()
                         ? WalletNetwork.DEVNET
                         : WalletNetwork.MAINNET,
@@ -180,8 +205,9 @@ const ApproveVote = ({ abortReference, approveWithLedger, wallet, closeLedgerScr
             profile.settings().set(ProfileData.LastVisitedPage, {
                 path: ScreenName.Vote,
                 data: {
-                    fee: customFee,
-                    delegateAddress: vote?.wallet?.address() || unvote?.wallet?.address(),
+                    gasPrice: customGasPrice,
+                    gasLimit: customGasLimit,
+                    validatorAddress: vote?.wallet?.address() || unvote?.wallet?.address(),
                 },
             });
             loadingModal.close();
@@ -195,19 +221,35 @@ const ApproveVote = ({ abortReference, approveWithLedger, wallet, closeLedgerScr
 
         reject();
 
-        if (location.state.windowId) {
-            await removeWindowInstance(location.state?.windowId, 100);
-        }
         loadingModal.close();
 
-        const params = new URLSearchParams({ fee: customFee, feeClass });
-        params.append('vote', vote?.wallet?.address() ?? '');
-        params.append('unvote', unvote?.wallet?.address() ?? '');
-        if (isNative) {
+        if (location.state.windowId) {
+            await removeWindowInstance(location.state?.windowId, 100);
+            const params = new URLSearchParams({
+                gasPrice: customGasPrice,
+                gasLimit: customGasLimit,
+                feeClass,
+            });
+            params.append('vote', vote?.wallet?.address() ?? '');
+            params.append('unvote', unvote?.wallet?.address() ?? '');
+            if (isNative) {
+                profile.settings().forget('LAST_VISITED_PAGE');
+                navigate(`/vote?${params.toString()}`);
+            } else {
+                navigate('/');
+            }
+        } else if (isNative) {
+            const params = new URLSearchParams({
+                gasPrice: customGasPrice,
+                gasLimit: customGasLimit,
+                feeClass,
+            });
+            params.append('vote', vote?.wallet?.address() ?? '');
+            params.append('unvote', unvote?.wallet?.address() ?? '');
             profile.settings().forget('LAST_VISITED_PAGE');
             navigate(`/vote?${params.toString()}`);
         } else {
-            navigate('/');
+            await dismissSidepanel();
         }
     };
 
@@ -227,8 +269,8 @@ const ApproveVote = ({ abortReference, approveWithLedger, wallet, closeLedgerScr
                 className='pt-6'
                 showHigherCustomFeeBanner={showHigherCustomFeeBanner}
                 setShowHigherCustomFeeBanner={setShowHigherCustomFeeBanner}
-                hasHigherCustomFee={hasHigherCustomFee}
-                hasLowerCustomFee={hasLowerCustomFee}
+                hasHigherCustomFee={hasHigherCustomFee?.toString()}
+                hasLowerCustomFee={hasLowerCustomFee?.toString()}
                 wallet={wallet}
             >
                 <>
@@ -244,7 +286,7 @@ const ApproveVote = ({ abortReference, approveWithLedger, wallet, closeLedgerScr
                             showFiat={wallet.network().isLive()}
                             wallet={wallet}
                             fee={fee}
-                            convertedFee={convert(fee)}
+                            convertedFee={convert(+fee)}
                             exchangeCurrency={wallet.exchangeCurrency() ?? 'USD'}
                             network={getNetworkCurrency(wallet.network())}
                             unvote={{
@@ -258,8 +300,8 @@ const ApproveVote = ({ abortReference, approveWithLedger, wallet, closeLedgerScr
                                 address: vote?.wallet?.address(),
                             }}
                             actionDetailsClassName='max-h-81.5'
-                            hasHigherCustomFee={hasHigherCustomFee}
-                            hasLowerCustomFee={hasLowerCustomFee}
+                            hasHigherCustomFee={hasHigherCustomFee?.toString()}
+                            hasLowerCustomFee={hasLowerCustomFee?.toString()}
                             amountTicker={wallet.currency()}
                         />
                     </ApproveBody>

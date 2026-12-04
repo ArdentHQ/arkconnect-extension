@@ -1,12 +1,19 @@
-import { Contracts } from '@ardenthq/sdk-profiles';
-import { Services } from '@ardenthq/sdk';
-import { UUID } from '@ardenthq/sdk-cryptography';
+import { UUID } from '@ardenthq/arkvault-crypto';
+import { Contracts } from '@/lib/profiles';
 import { Extension } from '@/lib/background/extension';
 import { ExtensionEvents } from '@/lib/events';
 import { importWallets } from '@/background.helpers';
 import { EnvironmentData, ProfileData } from '@/lib/background/contracts';
 import { SendTransferInput } from '@/lib/background/extension.wallet';
 import { SessionEntries } from '@/lib/store/session';
+import { VoteInput } from '@/lib/mainsail/transaction.contract';
+import { setLocalValue } from '@/lib/utils/localStorage';
+import { applySidepanelMode, closeSidepanel, openPopupForWindow } from '@/lib/background/sidepanel';
+import {
+    executePendingPopupCallback,
+    executePendingSidepanelCallback,
+    setSidepanelEnabled,
+} from '@/lib/background/eventListenerHandlers';
 
 export enum OneTimeEvents {
     SEND_VOTE = 'SEND_VOTE',
@@ -31,6 +38,10 @@ export enum OneTimeEvents {
     CONNECT_RESOLVE = 'CONNECT_RESOLVE',
     SET_LAST_SCREEN = 'SET_LAST_SCREEN',
     CLEAR_LAST_SCREEN = 'CLEAR_LAST_SCREEN',
+    SET_OPEN_IN_SIDEPANEL = 'SET_OPEN_IN_SIDEPANEL',
+    SIDEPANEL_READY = 'SIDEPANEL_READY',
+    CLOSE_SIDEPANEL = 'CLOSE_SIDEPANEL',
+    POPUP_READY = 'POPUP_READY',
 }
 
 export function OneTimeEventHandlers(extension: ReturnType<typeof Extension>) {
@@ -43,7 +54,7 @@ export function OneTimeEventHandlers(extension: ReturnType<typeof Extension>) {
                 return await extension
                     .primaryWallet()
                     .wallet()
-                    .sendVote(request.data as Services.VoteInput);
+                    .sendVote(request.data as VoteInput);
             } catch (error) {
                 return {
                     error: 'FAILED_TO_BROADCAST',
@@ -64,7 +75,10 @@ export function OneTimeEventHandlers(extension: ReturnType<typeof Extension>) {
             } catch (error) {
                 return {
                     error: 'FAILED_TO_BROADCAST',
-                    errorStack: error,
+                    errorStack: {
+                        message: (error as Error)?.message,
+                        stack: (error as Error)?.stack,
+                    },
                 };
             }
         },
@@ -152,6 +166,17 @@ export function OneTimeEventHandlers(extension: ReturnType<typeof Extension>) {
             await extension.env().persist();
         },
 
+        [OneTimeEvents.SET_OPEN_IN_SIDEPANEL]: async (request: any) => {
+            const enabled = request.data.enabled as boolean;
+            const windowId = request.data.windowId as number | undefined;
+            setSidepanelEnabled(enabled);
+            await setLocalValue('openInSidepanel', enabled);
+            await applySidepanelMode(enabled);
+            if (!enabled && windowId !== undefined) {
+                await openPopupForWindow(windowId);
+            }
+        },
+
         [OneTimeEvents.REFRESH_AUTOLOCK_TIMER]: async (_request: any) => {
             if (!extension.isLocked()) {
                 await extension.lockHandler().setLastActiveTime(true);
@@ -235,6 +260,19 @@ export function OneTimeEventHandlers(extension: ReturnType<typeof Extension>) {
             await extension.persist();
             return;
         },
+
+        [OneTimeEvents.SIDEPANEL_READY]: async (request: any) => {
+            executePendingSidepanelCallback(request.data?.wasAlreadyOpen ?? false);
+        },
+
+        [OneTimeEvents.POPUP_READY]: async () => {
+            executePendingPopupCallback();
+        },
+
+        [OneTimeEvents.CLOSE_SIDEPANEL]: async (request: any) => {
+            const windowId = request.data.windowId as number;
+            await closeSidepanel(windowId);
+        },
     };
 }
 
@@ -310,8 +348,6 @@ const handleChangePassword = async (request: any, extension: ReturnType<typeof E
                 const mnemonic = await wallet.confirmKey().get(request.data.oldPassword);
 
                 newWallet = await extension.profile().walletFactory().fromMnemonicWithBIP39({
-                    coin: wallet.network().coin(),
-                    network: wallet.network().id(),
                     mnemonic,
                 });
 
@@ -323,8 +359,6 @@ const handleChangePassword = async (request: any, extension: ReturnType<typeof E
                     .walletFactory()
                     .fromAddressWithDerivationPath({
                         address: wallet.address(),
-                        network: wallet.network().id(),
-                        coin: wallet.coinId(),
                         path: wallet.data().get(Contracts.WalletData.DerivationPath)!,
                     });
 

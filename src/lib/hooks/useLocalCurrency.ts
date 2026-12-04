@@ -1,9 +1,9 @@
 import { useMemo } from 'react';
-import LocaleCurrency from 'locale-currency';
+import { getCurrency } from 'locale-currency';
 import { useCurrencyOptions } from './useCurrencyOptions';
 
 const useLocaleCurrency = () => {
-    const currencyOptions = useCurrencyOptions('coingecko');
+    const currencyOptions = useCurrencyOptions('arkpricing');
 
     const localeCurrency = useMemo(() => {
         let locale = Intl.DateTimeFormat().resolvedOptions().locale;
@@ -12,7 +12,7 @@ const useLocaleCurrency = () => {
             locale = navigator.language;
         }
 
-        let currency = LocaleCurrency.getCurrency(locale) as string | null;
+        let currency = getCurrency(locale) as string | null;
 
         if (!currency) {
             currency = 'USD';

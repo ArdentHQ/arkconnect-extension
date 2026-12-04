@@ -1,55 +1,56 @@
-import { Contracts } from '@ardenthq/sdk-profiles';
-import { Networks } from '@ardenthq/sdk';
-import { networkDisplayName } from './networkUtils';
+import { Network } from '@/lib/mainsail/networks';
+import { Contracts } from '@/lib/profiles';
 
 interface GetDefaultAliasInput {
     profile: Contracts.IProfile;
-    network: Networks.Network;
+    network: Network;
 }
 
 interface AliasInput {
     profile: Contracts.IProfile;
-    network: Networks.Network;
     counter: number;
 }
 
 interface LedgerAliasInput {
     profile: Contracts.IProfile;
-    network: Networks.Network;
-    importCount: number;
-    index: number;
+    network: Network;
+    path: string;
 }
 
-export const getDefaultAlias = ({ profile, network }: GetDefaultAliasInput): string => {
-    const sameCoinWallets = profile.wallets().findByCoinWithNetwork(network.coin(), network.id());
+export const getDefaultAlias = ({ profile }: GetDefaultAliasInput): string => {
+    const wallets = profile
+        .wallets()
+        .values()
+        .filter((wallet) => !wallet.isLedger());
 
-    const counter = sameCoinWallets.length;
+    const counter = wallets.length;
 
-    return generateAlias({ profile, network, counter });
+    return generateAlias({ profile, counter });
 };
 
-export const getLedgerAlias = ({
-    profile,
-    network,
-    importCount,
-    index,
-}: LedgerAliasInput): string => {
-    const sameCoinWallets = profile.wallets().findByCoinWithNetwork(network.coin(), network.id());
+const makeLedgerAlias = (count: number | string) => `Ledger #${count}`;
 
-    // The way ledgers are currently stored requires us to do
-    // some magic to determine the right label. The profile
-    // has them stored before their alias gets updated, meaning
-    // we require to take the count (includes the new ledger
-    // addresses) and subtract the amount of wallets we are
-    // importing to counter this. The index (+ 1) is used to
-    // manually increment the labels
-    const counter = sameCoinWallets.length - importCount + index + 1;
+const findByAlias = (alias: string, wallets: Contracts.IReadWriteWallet[]) =>
+    wallets.find((wallet) => wallet.alias() === alias);
 
-    return generateAlias({ profile, network, counter });
+export const getLedgerAlias = ({ profile, path }: LedgerAliasInput): string => {
+    const pathCounter = path.slice(-1) ?? 0;
+    let counter = Number(pathCounter) + 1;
+
+    const wallets = profile
+        .wallets()
+        .values()
+        .filter((wallet) => wallet.isLedger());
+
+    while (findByAlias(makeLedgerAlias(counter), wallets)) {
+        counter++;
+    }
+
+    return makeLedgerAlias(counter);
 };
 
-const generateAlias = ({ profile, network, counter }: AliasInput): string => {
-    const makeAlias = (count: number) => `${networkDisplayName(network)} #${count}`;
+const generateAlias = ({ profile, counter }: AliasInput): string => {
+    const makeAlias = (count: number) => `Address #${count}`;
 
     if (counter === 0) {
         counter = 1;

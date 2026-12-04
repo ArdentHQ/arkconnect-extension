@@ -1,4 +1,3 @@
-import { Contracts } from '@ardenthq/sdk-profiles';
 import { useTranslation } from 'react-i18next';
 import ActionDetails from './ActionDetails';
 import {
@@ -9,7 +8,9 @@ import {
 } from './ActionBody.blocks';
 
 import { FeeWarning } from './CustomFeeAlerts.blocks';
+import { Contracts } from '@/lib/profiles';
 import trimAddress from '@/lib/utils/trimAddress';
+import { BigNumber } from '@/app/lib/helpers';
 
 type VoteData = {
     address?: string;
@@ -17,27 +18,27 @@ type VoteData = {
     publicKey?: string;
 };
 interface ActionBodyProps {
-    fee: number;
-    convertedFee: number;
+    fee: BigNumber;
+    convertedFee: BigNumber;
     exchangeCurrency: string;
     showFiat: boolean;
     network: string;
-    amount?: number;
+    amount?: BigNumber;
     amountTicker?: string;
-    convertedAmount?: number;
-    convertedTotalAmount?: number;
+    feeTicker?: string;
+    convertedAmount?: BigNumber;
+    convertedTotalAmount?: BigNumber;
     isApproved?: boolean;
     actionDetailsClassName?: string;
     receiver?: string;
     sender?: string;
-    totalAmount?: number;
+    totalAmount?: BigNumber;
     transactionId?: string;
     unvote?: VoteData;
     vote?: VoteData;
     wallet?: Contracts.IReadWriteWallet;
-    hasHigherCustomFee?: number | null;
-    hasLowerCustomFee?: number | null;
-    memo?: string | null;
+    hasHigherCustomFee?: string | null;
+    hasLowerCustomFee?: string | null;
 }
 
 export const ActionBody = ({
@@ -57,11 +58,11 @@ export const ActionBody = ({
     convertedAmount,
     receiver,
     amountTicker,
+    feeTicker,
     totalAmount,
     convertedTotalAmount,
     hasHigherCustomFee = null,
     hasLowerCustomFee = null,
-    memo = null,
 }: ActionBodyProps) => {
     const { t } = useTranslation();
 
@@ -71,6 +72,8 @@ export const ActionBody = ({
             ? t('COMMON.HIGHER')
             : t('COMMON.LOWER')
         : null;
+    const resolvedFeeTicker = feeTicker ?? amountTicker;
+    const tickersDiffer = !!feeTicker && feeTicker !== amountTicker;
 
     return (
         <ActionDetails className={actionDetailsClassName}>
@@ -100,10 +103,10 @@ export const ActionBody = ({
                 label={
                     <span className='flex items-center gap-1'>
                         {t('COMMON.TRANSACTION_FEE')}{' '}
-                        {customFee && amountTicker && (
+                        {customFee && resolvedFeeTicker && (
                             <FeeWarning
                                 averageFee={customFee}
-                                coin={amountTicker}
+                                coin={resolvedFeeTicker}
                                 customFeeState={customFeeState}
                             />
                         )}
@@ -111,13 +114,13 @@ export const ActionBody = ({
                 }
                 showFiat={showFiat}
                 amount={fee}
-                amountTicker={amountTicker}
+                amountTicker={resolvedFeeTicker}
                 convertedAmount={convertedFee}
                 exchangeCurrency={exchangeCurrency}
                 network={network}
             />
 
-            {totalAmount !== undefined && convertedTotalAmount !== undefined && (
+            {!tickersDiffer && totalAmount !== undefined && convertedTotalAmount !== undefined && (
                 <ActionAmountRow
                     label={t('COMMON.TOTAL_AMOUNT')}
                     amount={totalAmount}
@@ -129,29 +132,20 @@ export const ActionBody = ({
                 />
             )}
 
-            {memo && (
-                <ActionBodyRow
-                    label={t('COMMON.MEMO')}
-                    value={memo}
-                    className='truncate pl-20'
-                    tooltipContent={memo}
-                />
-            )}
-
             {unvote?.name && (
-                <ActionBodyRow label={t('COMMON.UNVOTE_DELEGATE_NAME')} value={unvote.name} />
+                <ActionBodyRow label={t('COMMON.UNVOTE_VALIDATOR_NAME')} value={unvote.name} />
             )}
 
             {unvote?.publicKey && wallet?.isLedger() && (
                 <ActionBodyRow
-                    label={t('COMMON.UNVOTE_DELEGATE_PUBKEY')}
+                    label={t('COMMON.UNVOTE_VALIDATOR_PUBKEY')}
                     value={
                         <span className='underline-offset-2 hover:underline'>
                             {trimAddress(unvote.publicKey ?? '', 10)}
                         </span>
                     }
                     tooltipContent={
-                        <span className='block w-65 break-words text-left'>
+                        <span className='block w-65 text-left break-words'>
                             {unvote.publicKey ?? ''}
                         </span>
                     }
@@ -160,25 +154,25 @@ export const ActionBody = ({
 
             {unvote?.address && !wallet?.isLedger() && (
                 <ActionAddressRow
-                    label={t('COMMON.UNVOTE_DELEGATE_ADDRESS')}
+                    label={t('COMMON.UNVOTE_VALIDATOR_ADDRESS')}
                     address={unvote.address}
                 />
             )}
 
-            {vote?.address && (
-                <ActionBodyRow label={t('COMMON.VOTE_DELEGATE_NAME')} value={vote.name} />
+            {vote?.name && (
+                <ActionBodyRow label={t('COMMON.VOTE_VALIDATOR_NAME')} value={vote.name} />
             )}
 
             {vote?.publicKey && wallet?.isLedger() && (
                 <ActionBodyRow
-                    label={t('COMMON.VOTE_DELEGATE_PUBKEY')}
+                    label={t('COMMON.VOTE_VALIDATOR_PUBKEY')}
                     value={
                         <span className='underline-offset-2 hover:underline'>
                             {trimAddress(vote.publicKey ?? '', 10)}
                         </span>
                     }
                     tooltipContent={
-                        <span className='block w-65 break-words text-left'>
+                        <span className='block w-65 text-left break-words'>
                             {vote.publicKey ?? ''}
                         </span>
                     }
@@ -187,7 +181,7 @@ export const ActionBody = ({
 
             {vote?.address && !wallet?.isLedger() && (
                 <ActionAddressRow
-                    label={t('COMMON.VOTE_DELEGATE_ADDRESS')}
+                    label={t('COMMON.VOTE_VALIDATOR_ADDRESS')}
                     address={vote.address}
                 />
             )}

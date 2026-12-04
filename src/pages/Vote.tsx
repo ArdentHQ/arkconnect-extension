@@ -1,14 +1,13 @@
 import assert from 'assert';
 import { object, string } from 'yup';
 import { useEffect, useMemo, useState } from 'react';
-
-import { BigNumber } from '@ardenthq/sdk-helpers';
 import { runtime } from 'webextension-polyfill';
 import { useFormik } from 'formik';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { DelegatesList } from '@/components/vote/DelegatesList';
-import { DelegatesSearchInput } from '@/components/vote/DelegatesSearchInput';
+import { BigNumber } from '@/lib/helpers';
+import { ValidatorsList } from '@/components/vote/ValidatorsList';
+import { ValidatorsSearchInput } from '@/components/vote/ValidatorsSearchInput';
 import { Footer } from '@/shared/components/layout/Footer';
 import { ScreenName } from '@/lib/background/contracts';
 import SubPageLayout from '@/components/settings/SubPageLayout';
@@ -16,15 +15,18 @@ import { VoteButton } from '@/components/vote/VoteButton';
 import { VoteFee } from '@/components/vote/VoteFee';
 import { assertWallet } from '@/lib/utils/assertions';
 import constants from '@/constants';
-import { useDelegates } from '@/lib/hooks/useDelegates';
+import { useValidators } from '@/lib/hooks/useValidators';
 import { useEnvironmentContext } from '@/lib/context/Environment';
 import { usePrimaryWallet } from '@/lib/hooks/usePrimaryWallet';
 import { useProfileContext } from '@/lib/context/Profile';
 import { useVote } from '@/lib/hooks/useVote';
+import { calculateGasFee } from '@/lib/hooks/useNetworkFees';
+import { FeeLimits } from '@/components/fees';
 
 export type VoteFormik = {
-    delegateAddress?: string;
-    fee: string;
+    validatorAddress?: string;
+    gasPrice: string;
+    gasLimit: string;
     feeClass?: string;
 };
 
@@ -48,53 +50,50 @@ const Vote = () => {
 
     assertWallet(wallet);
 
-    const delegateCount = useMemo(() => wallet.network().delegateCount(), [wallet]);
+    const validatorCount = useMemo(() => wallet.network().validatorCount(), [wallet]);
 
     const [searchQuery, setSearchQuery] = useState<string>('');
 
-    const { delegates, fetchDelegates, fetchVotes, currentVotes, isLoadingDelegates } =
-        useDelegates({
+    const { validators, fetchValidators, fetchVotes, currentVotes, isLoadingValidators } =
+        useValidators({
             env,
             profile,
             searchQuery,
-            limit: delegateCount,
+            limit: validatorCount,
         });
 
     useEffect(() => {
-        fetchDelegates(wallet);
+        void fetchValidators(wallet);
 
-        fetchVotes(wallet);
+        void fetchVotes(wallet);
     }, [wallet]);
 
     const validationSchema = object().shape({
-        fee: string()
-            .required(t('ERROR.IS_REQUIRED', { name: 'Fee' }))
-            .matches(constants.AMOUNT_REGEX, {
-                message: t('ERROR.IS_INVALID', { name: 'Fee' }),
+        gasPrice: string()
+            .required(t('ERROR.IS_REQUIRED', { name: 'Gas Price' }))
+            .test('min-value', t('ERROR.IS_REQUIRED', { name: 'Gas Price' }), (value) => {
+                return BigNumber.make(value).isGreaterThanOrEqualTo(FeeLimits.gasPrice[0]);
             })
-            .test('min-value', t('ERROR.IS_REQUIRED', { name: 'Fee' }), (value) => {
-                return Number(value) > 0;
+            .test('max-value', t('ERROR.IS_TOO_HIGH', { name: 'Gas Price' }), (value) => {
+                return BigNumber.make(value).isLessThanOrEqualTo(FeeLimits.gasPrice[1]);
             })
-            .test('max-value', t('ERROR.IS_TOO_HIGH', { name: 'Fee' }), (value) => {
-                return Number(value) <= constants.MAX_FEES.vote;
+            .trim(),
+        gasLimit: string()
+            .required(t('ERROR.IS_REQUIRED', { name: 'Gas Limit' }))
+            .test('min-value', t('ERROR.IS_REQUIRED', { name: 'Gas Limit' }), (value) => {
+                return BigNumber.make(value).isGreaterThanOrEqualTo(FeeLimits.gasLimit[0]);
+            })
+            .test('max-value', t('ERROR.IS_TOO_HIGH', { name: 'Gas Limit' }), (value) => {
+                return BigNumber.make(value).isLessThanOrEqualTo(FeeLimits.gasLimit[1]);
             })
             .trim(),
         feeClass: string().oneOf([
             constants.FEE_CUSTOM,
-            constants.FEE_DEFAULT,
+            constants.FEE_AVERAGE,
             constants.FEE_FAST,
             constants.FEE_SLOW,
         ]),
-        delegateAddress: string()
-            .required(t('ERROR.IS_REQUIRED', { name: 'Delegate' }))
-            .min(
-                constants.ADDRESS_LENGTH,
-                t('ERROR.IS_INVALID_ADDRESS_LENGTH', { name: 'Address' }),
-            )
-            .max(
-                constants.ADDRESS_LENGTH,
-                t('ERROR.IS_INVALID_ADDRESS_LENGTH', { name: 'Address' }),
-            ),
+        validatorAddress: string().required(t('ERROR.IS_REQUIRED', { name: 'Validator' })),
     });
 
     const lastVisitedPage = profile.settings().get('LAST_VISITED_PAGE') as { data: PageData };
@@ -114,11 +113,11 @@ const Vote = () => {
         } = {};
 
         if (isVoting || isSwapping) {
-            assert(formik.values.delegateAddress);
+            assert(formik.values.validatorAddress);
 
             data.vote = {
                 amount: 0,
-                address: formik.values.delegateAddress,
+                address: formik.values.validatorAddress,
             };
         }
 
@@ -134,7 +133,8 @@ const Vote = () => {
         navigate('/approve', {
             state: {
                 type: type,
-                fee: Number(formik.values.fee),
+                gasPrice: formik.values.gasPrice,
+                gasLimit: formik.values.gasLimit,
                 ...data,
                 session: {
                     walletId: wallet?.id(),
@@ -148,15 +148,16 @@ const Vote = () => {
 
     const formik = useFormik<VoteFormik>({
         initialValues: {
-            fee: searchParams.get('fee') || lastVisitedPage?.data?.fee || '',
+            gasPrice: searchParams.get('gasPrice') || lastVisitedPage?.data?.gasPrice || '',
+            gasLimit: searchParams.get('gasLimit') || lastVisitedPage?.data?.gasLimit || '',
             feeClass:
                 searchParams.get('feeClass') ||
                 lastVisitedPage?.data?.feeClass ||
-                constants.FEE_DEFAULT,
-            delegateAddress:
+                constants.FEE_AVERAGE,
+            validatorAddress:
                 searchParams.get('vote') ||
                 searchParams.get('unvote') ||
-                lastVisitedPage?.data?.delegateAddress,
+                lastVisitedPage?.data?.validatorAddress,
         },
         validationSchema: validationSchema,
         validateOnMount: true,
@@ -169,32 +170,31 @@ const Vote = () => {
         },
     });
 
-    const hasValues = formik.values.delegateAddress && formik.values.fee;
-    const isFeeValid = formik.values.fee && constants.FEE_REGEX.test(formik.values.fee);
-    const hasSufficientFunds = BigNumber.make(wallet.balance() || 0).isGreaterThan(
-        BigNumber.make(isFeeValid ? formik.values.fee : 0),
-    );
+    const isFeeValid = formik.values.gasPrice && formik.values.gasLimit;
+    const fee = calculateGasFee(formik.values.gasPrice, formik.values.gasLimit);
+    const hasValues = formik.values.validatorAddress && isFeeValid;
+    const hasSufficientFunds = BigNumber.make(wallet.balance() || 0).isGreaterThan(fee);
 
     const { isVoting, isUnvoting, isSwapping, actionLabel, disabled, currentlyVotedAddress } =
         useVote({
-            fee: formik.values.fee,
-            delegateAddress: formik.values.delegateAddress,
+            fee: isFeeValid ? fee : BigNumber.ZERO,
+            validatorAddress: formik.values.validatorAddress,
             votes: currentVotes,
-            isValid: !!(formik.isValid && hasValues && hasSufficientFunds),
+            isValid: !!(hasValues && hasSufficientFunds),
         });
 
     useEffect(() => {
-        // delegates.length === 0 means is the first time the page is loaded
-        if (!redirectToApprove || isLoadingDelegates || delegates.length === 0) {
+        // validators.length === 0 means is the first time the page is loaded
+        if (!redirectToApprove || isLoadingValidators || validators.length === 0) {
             return;
         }
 
         approveVote();
-    }, [redirectToApprove, isLoadingDelegates, delegates]);
+    }, [redirectToApprove, isLoadingValidators, validators]);
 
     useEffect(() => {
         if (['vote', 'unvote'].includes(lastVisitedPage?.data?.type ?? '')) {
-            //  we need to wait for the vote/delegate to be loaded
+            //  we need to wait for the vote/validators to be loaded
             setRedirectToApprove(true);
         }
     }, [lastVisitedPage]);
@@ -212,15 +212,6 @@ const Vote = () => {
         };
     }, [formik.values]);
 
-    const handleFeeInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-        if (!constants.FEE_REGEX.test(event.target.value)) {
-            return;
-        }
-
-        event.target.value = event.target.value.trim();
-        formik.handleChange(event);
-    };
-
     return (
         <SubPageLayout
             title={t('PAGES.VOTE.VOTE')}
@@ -228,18 +219,7 @@ const Vote = () => {
             bodyClassName='flex-1 flex flex-col pb-4'
             footer={
                 <Footer className='space-y-4'>
-                    <VoteFee
-                        delegateAddress={formik.values.delegateAddress}
-                        fee={formik.values.fee}
-                        onSelectedFee={(fee) => formik.setFieldValue('fee', fee)}
-                        onBlur={formik.handleBlur}
-                        feeError={formik.errors.fee}
-                        handleFeeInputChange={handleFeeInputChange}
-                        feeClass={formik.values.feeClass}
-                        handleFeeClassChange={(feeClass) =>
-                            formik.setFieldValue('feeClass', feeClass)
-                        }
-                    />
+                    <VoteFee formik={formik} />
 
                     <VoteButton
                         onClick={formik.submitForm}
@@ -250,22 +230,22 @@ const Vote = () => {
                 </Footer>
             }
         >
-            <DelegatesSearchInput searchQuery={searchQuery} setSearchQuery={setSearchQuery} />
+            <ValidatorsSearchInput searchQuery={searchQuery} setSearchQuery={setSearchQuery} />
 
-            <DelegatesList
-                onDelegateSelected={(delegateAddress) => {
-                    formik.setFieldValue('delegateAddress', delegateAddress);
+            <ValidatorsList
+                onValidatorSelected={(validatorAddress) => {
+                    formik.setFieldValue('validatorAddress', validatorAddress);
                 }}
-                delegates={delegates.slice(0, delegateCount)}
-                isLoading={isLoadingDelegates}
+                validators={validators.slice(0, validatorCount)}
+                isLoading={isLoadingValidators}
                 votes={currentVotes}
-                selectedDelegateAddress={formik.values.delegateAddress}
+                selectedValidatorAddress={formik.values.validatorAddress}
             />
 
             {!searchQuery && (
                 <div className='mt-4'>
-                    <p className='w-full text-center text-sm text-theme-secondary-500 dark:text-theme-secondary-300'>
-                        {t('PAGES.VOTE.USE_SEARCH_TO_FIND_DELEGATES')}
+                    <p className='text-theme-secondary-500 dark:text-theme-secondary-300 w-full text-center text-sm'>
+                        {t('PAGES.VOTE.USE_SEARCH_TO_FIND_VALIDATORS')}
                     </p>
                 </div>
             )}

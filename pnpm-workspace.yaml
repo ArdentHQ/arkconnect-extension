@@ -1,0 +1,9 @@
+allowBuilds:
+    '@ardenthq/arkvault-url': false
+    esbuild: true
+    keccak: true
+    secp256k1: true
+    unrs-resolver: true
+overrides:
+    vite: ^8.4.0
+    colorthief>quantize: npm:@lokesh.dhakar/quantize@1.4.0

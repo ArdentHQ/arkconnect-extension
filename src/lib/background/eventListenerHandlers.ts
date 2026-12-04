@@ -1,6 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { Runtime, runtime, tabs, windows } from 'webextension-polyfill';
-import { Contracts } from '@ardenthq/sdk-profiles';
 import {
     assertHasProfile,
     assertHasWallet,
@@ -9,7 +8,10 @@ import {
     assertIsUnlocked,
     getActiveSession,
 } from './assertions';
+import constants from '@/constants';
+import { Contracts } from '@/lib/profiles';
 import { WalletNetwork } from '@/lib/store/wallet';
+import { openSidepanel } from '@/lib/background/sidepanel';
 
 export type EventPayload<T> = {
     type: keyof typeof longLivedConnectionHandlers;
@@ -49,17 +51,72 @@ export type SignVoteData = {
 
 let extensionWindowId: number | null = null;
 
-const createExtensionWindow = async (onWindowReady: (id?: number) => void) => {
+let pendingSidepanelCallback: ((id?: number, sidepanelWasOpen?: boolean) => void) | null = null;
+
+let pendingPopupCallback: (() => void) | null = null;
+
+// Cached in memory so createExtensionWindow can check without an await,
+// keeping the user-gesture context alive for chrome.sidePanel.open().
+let sidepanelEnabled = false;
+
+export const setSidepanelEnabled = (enabled: boolean): void => {
+    sidepanelEnabled = enabled;
+};
+
+export const executePendingSidepanelCallback = (sidepanelWasOpen: boolean): void => {
+    if (!pendingSidepanelCallback) {
+        return;
+    }
+
+    const callback = pendingSidepanelCallback;
+    pendingSidepanelCallback = null;
+
+    callback(undefined, sidepanelWasOpen);
+};
+
+export const executePendingPopupCallback = (): void => {
+    if (!pendingPopupCallback) {
+        return;
+    }
+
+    const callback = pendingPopupCallback;
+    pendingPopupCallback = null;
+
+    callback();
+};
+
+const createExtensionWindow = async (
+    tabId: number,
+    windowId: number | undefined,
+    onWindowReady: (id?: number, sidepanelWasOpen?: boolean) => void,
+) => {
+    if (sidepanelEnabled) {
+        pendingSidepanelCallback = onWindowReady;
+
+        // Open the side panel in the triggering window. chrome.sidePanel.open()
+        // is called before any other await so the user-gesture context from the
+        // content-script message is still active (Chrome 116+).
+        if (windowId !== undefined) {
+            await openSidepanel(windowId);
+        }
+
+        // Also notify an already-open panel so it re-processes without remounting.
+        runtime.sendMessage({ type: 'SIDEPANEL_CHECK_PENDING' }).catch(() => {});
+
+        return; // Never fall back to popup when side panel mode is enabled
+    }
+
     // Check if a window is already open
     if (extensionWindowId !== null) {
         await windows.update(extensionWindowId, { focused: true });
+
         return;
     }
 
     const POPUP_WIDTH = 370;
 
-    let left = 0;
-    let top = 0;
+    let left: number;
+    let top: number;
 
     try {
         const lastFocused = await windows.getLastFocused();
@@ -78,7 +135,7 @@ const createExtensionWindow = async (onWindowReady: (id?: number) => void) => {
     }
 
     const newTab = await windows.create({
-        url: '/src/main.html',
+        url: `/${constants.POPUP_PAGE}`,
         type: 'popup',
         width: POPUP_WIDTH,
         height: 642,
@@ -95,7 +152,8 @@ const createExtensionWindow = async (onWindowReady: (id?: number) => void) => {
         const tab = await tabs.get(id);
         if (extensionWindowId !== tab.windowId || tab.status === 'loading') return;
 
-        onWindowReady(extensionWindowId);
+        const capturedWindowId = extensionWindowId;
+        pendingPopupCallback = () => onWindowReady(capturedWindowId ?? undefined);
 
         tabs.onUpdated.removeListener(onUpdatedListener);
     };
@@ -111,14 +169,18 @@ const createExtensionWindow = async (onWindowReady: (id?: number) => void) => {
 };
 
 const initWindow = async (payload: EventPayload<ConnectData>) => {
-    await createExtensionWindow((id) => {
-        const { port, ...rest } = payload.data;
+    await createExtensionWindow(
+        payload.data.tabId,
+        payload.data.windowId,
+        (id, sidepanelWasOpen) => {
+            const { port, ...rest } = payload.data;
 
-        runtime.sendMessage({
-            type: `${payload.type}_UI`,
-            data: { ...rest, windowId: id },
-        });
-    });
+            runtime.sendMessage({
+                type: `${payload.type}_UI`,
+                data: { ...rest, windowId: id, sidepanelWasOpen },
+            });
+        },
+    );
 };
 
 const handleOnConnect = async (
@@ -195,14 +257,18 @@ const handleDisconnect = async (
         assertHasWallet(profile);
         assertIsNotConnected({ payload, profile });
 
-        await createExtensionWindow((id) => {
-            const { port, ...rest } = payload.data;
+        await createExtensionWindow(
+            payload.data.tabId,
+            payload.data.windowId,
+            (id, sidepanelWasOpen) => {
+                const { port, ...rest } = payload.data;
 
-            runtime.sendMessage({
-                type: `${payload.type}_UI`,
-                data: { ...rest, windowId: id },
-            });
-        });
+                runtime.sendMessage({
+                    type: `${payload.type}_UI`,
+                    data: { ...rest, windowId: id, sidepanelWasOpen },
+                });
+            },
+        );
     } catch (error: any) {
         tabs.sendMessage(payload.data.tabId, {
             type: `${payload.type}_REJECT`,
@@ -307,7 +373,7 @@ const handleGetBalance = async (
             type: `${payload.type}_RESOLVE`,
             data: {
                 status: 'success',
-                balance: wallet?.balance(),
+                balance: wallet?.balance().toFixed(),
                 domain: payload.data.domain,
                 tabId: payload.data.tabId,
             },
@@ -338,14 +404,23 @@ const handleSignMessage = async (
 
         const wallet = profile?.wallets().findById(activeSession.walletId);
 
-        await createExtensionWindow((id) => {
-            const { port, ...rest } = payload.data;
+        await createExtensionWindow(
+            payload.data.tabId,
+            payload.data.windowId,
+            (id, sidepanelWasOpen) => {
+                const { port, ...rest } = payload.data;
 
-            runtime.sendMessage({
-                type: `${payload.type}_UI`,
-                data: { ...rest, session: { ...activeSession, wallet }, windowId: id },
-            });
-        });
+                runtime.sendMessage({
+                    type: `${payload.type}_UI`,
+                    data: {
+                        ...rest,
+                        session: { ...activeSession, wallet },
+                        windowId: id,
+                        sidepanelWasOpen,
+                    },
+                });
+            },
+        );
     } catch (error: any) {
         tabs.sendMessage(payload.data.tabId, {
             type: `${payload.type}_REJECT`,
@@ -372,14 +447,23 @@ const handleSignTransaction = async (
 
         const wallet = profile?.wallets().findById(activeSession.walletId);
 
-        await createExtensionWindow((id) => {
-            const { port, ...rest } = payload.data;
+        await createExtensionWindow(
+            payload.data.tabId,
+            payload.data.windowId,
+            (id, sidepanelWasOpen) => {
+                const { port, ...rest } = payload.data;
 
-            runtime.sendMessage({
-                type: `${payload.type}_UI`,
-                data: { ...rest, session: { ...activeSession, wallet }, windowId: id },
-            });
-        });
+                runtime.sendMessage({
+                    type: `${payload.type}_UI`,
+                    data: {
+                        ...rest,
+                        session: { ...activeSession, wallet },
+                        windowId: id,
+                        sidepanelWasOpen,
+                    },
+                });
+            },
+        );
     } catch (error: any) {
         tabs.sendMessage(payload.data.tabId, {
             type: `${payload.type}_REJECT`,
@@ -406,14 +490,23 @@ const handleSignVote = async (
 
         const wallet = profile?.wallets().findById(activeSession.walletId);
 
-        await createExtensionWindow((id) => {
-            const { port, ...rest } = payload.data;
+        await createExtensionWindow(
+            payload.data.tabId,
+            payload.data.windowId,
+            (id, sidepanelWasOpen) => {
+                const { port, ...rest } = payload.data;
 
-            runtime.sendMessage({
-                type: `${payload.type}_UI`,
-                data: { ...rest, session: { ...activeSession, wallet }, windowId: id },
-            });
-        });
+                runtime.sendMessage({
+                    type: `${payload.type}_UI`,
+                    data: {
+                        ...rest,
+                        session: { ...activeSession, wallet },
+                        windowId: id,
+                        sidepanelWasOpen,
+                    },
+                });
+            },
+        );
     } catch (error: any) {
         tabs.sendMessage(payload.data.tabId, {
             type: `${payload.type}_REJECT`,

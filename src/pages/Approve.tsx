@@ -1,7 +1,7 @@
-import { Contracts } from '@ardenthq/sdk-profiles';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Contracts } from '@/lib/profiles';
 import { Layout } from '@/shared/components';
 import ApproveTransaction from '@/components/approve/ApproveTransaction';
 import ApproveMessage from '@/components/approve/ApproveMessage';
@@ -58,10 +58,7 @@ const Approve = () => {
     const locked = useAppSelector(UIStore.selectLocked);
     assertIsUnlocked(locked);
 
-    const approveWithLedger = async (
-        profile: Contracts.IProfile,
-        wallet: Contracts.IReadWriteWallet,
-    ) => {
+    const approveWithLedger = async (profile: Contracts.IProfile) => {
         if (!isLedgerTransportSupported()) {
             throw new Error(t('ERROR.LEDGER_TRANSPORT_NOT_SUPPORTED'));
         }
@@ -70,7 +67,7 @@ const Approve = () => {
 
         await waitUntilLedgerIsAvailable();
 
-        await connect(profile, wallet.coinId(), wallet.networkId(), undefined);
+        await connect(profile, undefined);
     };
 
     const closeLedgerScreen = () => {
@@ -111,7 +108,7 @@ const Approve = () => {
                 data: {
                     type: location.state.type,
                     fee: String(location.state.fee),
-                    delegateAddress:
+                    validatorAddress:
                         location.state.vote?.address || location.state.unvote?.address || '',
                 },
             });
@@ -154,7 +151,7 @@ const Approve = () => {
                 <Modal
                     onClose={() => {}}
                     containerClassName='p-0'
-                    className='m-0 max-h-screen min-h-screen overflow-auto bg-theme-warning-600 dark:bg-theme-warning-400'
+                    className='bg-theme-warning-600 dark:bg-theme-warning-400 m-0 max-h-screen min-h-screen overflow-auto'
                     activateFocusTrap={false}
                     hideCloseButton
                 >

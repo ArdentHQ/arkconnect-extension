@@ -1,9 +1,9 @@
 import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import { NavigateOptions, useLocation, useNavigate } from 'react-router-dom';
 import classNames from 'classnames';
-import { Contracts } from '@ardenthq/sdk-profiles';
-import { runtime } from 'webextension-polyfill';
+import { runtime, windows } from 'webextension-polyfill';
 import { useTranslation } from 'react-i18next';
+import { Contracts } from '@/lib/profiles';
 import { AutoLockTimer as AutoLockTimerEnum, getLocalValues } from '@/lib/utils/localStorage';
 import { handleInputKeyAction, handleSubmitKeyAction } from '@/lib/utils/handleKeyAction';
 import { HeadingDescription, ToggleSwitch } from '@/shared/components';
@@ -11,12 +11,14 @@ import { lockedChanged, ThemeAccent } from '@/lib/store/ui';
 import { useAppDispatch, useAppSelector } from '@/lib/store';
 
 import SafeOutlineOverflowContainer from '@/shared/components/layout/SafeOutlineOverflowContainer';
-import { selectWalletsIds } from '@/lib/store/wallet';
+import { Network, selectWalletsIds } from '@/lib/store/wallet';
 import { SettingsOption } from '@/components/settings/SettingsOption';
 import showAutoLockTimerValue from '@/lib/utils/showAutoLockTimerValue';
 import useOnClickOutside from '@/lib/hooks/useOnClickOutside';
 import { useProfileContext } from '@/lib/context/Profile';
 import useThemeMode from '@/lib/hooks/useThemeMode';
+import useActiveNetwork from '@/lib/hooks/useActiveNetwork';
+import { openSidepanel } from '@/lib/background/sidepanel';
 
 export interface DropdownMenuContainerProps {
     selected?: boolean;
@@ -37,13 +39,22 @@ export const SettingsMenu = ({
     const { pathname } = useLocation();
     const { profile } = useProfileContext();
 
+    const { activeNetwork, setActiveNetwork } = useActiveNetwork();
+
     const [autoLockTimer, setAutoLockTimer] = useState<AutoLockTimerEnum | undefined>(undefined);
+    const [openInSidepanel, setOpenInSidepanel] = useState(false);
 
     const handleNavigation = (route: string, options?: NavigateOptions) => {
         onClose();
         if (pathname !== route) {
             navigate(route, options);
         }
+    };
+
+    const toggleNetwork = () => {
+        void setActiveNetwork(
+            activeNetwork.id() === Network.DEVNET ? Network.MAINNET : Network.DEVNET,
+        );
     };
 
     const lockExtension = async () => {
@@ -53,11 +64,36 @@ export const SettingsMenu = ({
 
     useEffect(() => {
         (async () => {
-            const { autoLockTimer } = await getLocalValues();
+            const { autoLockTimer, openInSidepanel } = await getLocalValues();
 
             setAutoLockTimer(autoLockTimer);
+            setOpenInSidepanel(openInSidepanel ?? false);
         })();
     }, []);
+
+    const toggleSidepanel = async (evt: ChangeEvent<HTMLInputElement> | React.MouseEvent) => {
+        evt.stopPropagation();
+        evt.preventDefault();
+
+        const next = !openInSidepanel;
+
+        setOpenInSidepanel(next);
+
+        const win = await windows.getCurrent();
+
+        await runtime.sendMessage({
+            type: 'SET_OPEN_IN_SIDEPANEL',
+            data: { enabled: next, windowId: win.id },
+        });
+
+        if (next && win.id !== undefined) {
+            // Must be called in the popup while the user gesture is still active;
+            // the background service worker context doesn't satisfy the gesture requirement.
+            await openSidepanel(win.id);
+        }
+
+        window.close();
+    };
 
     const dropdownRef = useRef<HTMLDivElement | null>(null);
 
@@ -74,7 +110,7 @@ export const SettingsMenu = ({
 
     return (
         <div
-            className='mx-4 w-full rounded-xl bg-white shadow-dropdown dark:bg-subtle-black dark:shadow-dropdown-dark'
+            className='shadow-dropdown dark:bg-subtle-black dark:shadow-dropdown-dark mx-4 w-full rounded-xl bg-white'
             ref={dropdownRef}
         >
             <SafeOutlineOverflowContainer className='custom-scroll ml-0 max-h-[32rem] w-full overflow-y-auto px-0'>
@@ -136,14 +172,14 @@ export const SettingsMenu = ({
                                     className={classNames(
                                         'flex h-5 w-5 items-center justify-center rounded-full',
                                         {
-                                            'bg-theme-navy-100 outline outline-1 outline-theme-navy-600 dark:bg-theme-navy-900':
+                                            'bg-theme-navy-100 outline-theme-navy-600 dark:bg-theme-navy-900 outline-1':
                                                 currentThemeAccent === ThemeAccent.NAVY,
                                             'bg-theme-secondary-200 dark:bg-theme-secondary-700':
                                                 currentThemeAccent !== ThemeAccent.NAVY,
                                         },
                                     )}
                                 >
-                                    <span className='block h-4 w-4 rounded-full bg-theme-navy-600'></span>
+                                    <span className='bg-theme-navy-600 block h-4 w-4 rounded-full'></span>
                                 </button>
 
                                 <button
@@ -151,14 +187,14 @@ export const SettingsMenu = ({
                                     className={classNames(
                                         'flex h-5 w-5 items-center justify-center rounded-full',
                                         {
-                                            'bg-theme-green-100 outline outline-1 outline-theme-green-600 dark:bg-theme-green-900':
+                                            'bg-theme-green-100 outline-theme-green-600 dark:bg-theme-green-900 outline-1':
                                                 currentThemeAccent === ThemeAccent.GREEN,
                                             'bg-theme-secondary-200 dark:bg-theme-secondary-700':
                                                 currentThemeAccent !== ThemeAccent.GREEN,
                                         },
                                     )}
                                 >
-                                    <span className='block h-4 w-4 rounded-full bg-theme-green-700 dark:bg-theme-green-600'></span>
+                                    <span className='bg-theme-green-700 dark:bg-theme-green-600 block h-4 w-4 rounded-full'></span>
                                 </button>
                             </div>
                         }
@@ -176,18 +212,36 @@ export const SettingsMenu = ({
                         iconClassName='text-light-black'
                         onClick={(evt) => toggleThemeMode(evt)}
                         rightContent={
-                            <div>
-                                <ToggleSwitch
-                                    checked={isDark()}
-                                    onChange={(evt) => toggleThemeMode(evt)}
-                                    id='toggle-theme'
-                                />
-                            </div>
+                            <ToggleSwitch
+                                checked={isDark()}
+                                onChange={(evt) => toggleThemeMode(evt)}
+                                id='toggle-theme'
+                            />
                         }
                         onKeyDown={(e) =>
                             handleInputKeyAction(
                                 e,
                                 toggleThemeMode,
+                                e as unknown as ChangeEvent<HTMLInputElement>,
+                            )
+                        }
+                    />
+                    <SettingsOption
+                        title={t('PAGES.SETTINGS.MENU.USE_TESTNET')}
+                        iconLeading='globe'
+                        iconClassName='text-light-black'
+                        onClick={() => toggleNetwork()}
+                        rightContent={
+                            <ToggleSwitch
+                                checked={activeNetwork.id() === Network.DEVNET}
+                                onChange={() => toggleNetwork()}
+                                id='toggle-network'
+                            />
+                        }
+                        onKeyDown={(e) =>
+                            handleInputKeyAction(
+                                e,
+                                toggleNetwork,
                                 e as unknown as ChangeEvent<HTMLInputElement>,
                             )
                         }
@@ -237,6 +291,26 @@ export const SettingsMenu = ({
                         onKeyDown={(e) =>
                             handleSubmitKeyAction(e, () =>
                                 handleNavigation('/autolock-timer', { state: { autoLockTimer } }),
+                            )
+                        }
+                    />
+                    <SettingsOption
+                        title={t('PAGES.SETTINGS.MENU.OPEN_IN_SIDEPANEL')}
+                        iconLeading='view-grid'
+                        iconClassName='text-light-black'
+                        onClick={(evt) => toggleSidepanel(evt)}
+                        rightContent={
+                            <ToggleSwitch
+                                checked={openInSidepanel}
+                                onChange={(evt) => toggleSidepanel(evt)}
+                                id='toggle-sidepanel'
+                            />
+                        }
+                        onKeyDown={(e) =>
+                            handleInputKeyAction(
+                                e,
+                                toggleSidepanel,
+                                e as unknown as ChangeEvent<HTMLInputElement>,
                             )
                         }
                     />
