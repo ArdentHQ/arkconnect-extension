@@ -160,6 +160,7 @@ const createExtensionWindow = async (
 
 const toUiData = <T>(payload: RequestPayload<T>) => ({
     ...payload.data,
+    session: undefined,
     domain: payload.sender.origin,
     favicon: payload.sender.favicon,
     tabId: payload.sender.tabId,

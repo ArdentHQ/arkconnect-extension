@@ -32,7 +32,7 @@ export const getRequestSender = (
     return {
         origin,
         favicon:
-            port.sender?.tab?.favIconUrl ??
+            port.sender?.tab?.favIconUrl ||
             (typeof pageFavicon === 'string' ? pageFavicon : undefined),
         tabId,
         windowId: port.sender?.tab?.windowId,
