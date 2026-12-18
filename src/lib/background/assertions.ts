@@ -1,4 +1,3 @@
-import { EventPayload } from './eventListenerHandlers';
 import { ProfileData, SessionEntries } from './contracts';
 import { Contracts } from '@/lib/profiles';
 
@@ -16,11 +15,11 @@ export const assertHasWallet = (profile: Contracts.IProfile | null) => {
     }
 };
 
-export const getActiveSession = <T>({
-    payload,
+export const getActiveSession = ({
+    domain,
     profile,
 }: {
-    payload: EventPayload<T>;
+    domain: string;
     profile: Contracts.IProfile | null;
 }) => {
     if (!profile) {
@@ -39,32 +38,32 @@ export const getActiveSession = <T>({
         .find((wallet) => wallet.isPrimary());
 
     const session = Object.values(sessions).find((session) => {
-        return session.domain === payload.data.domain && session.walletId === primaryWallet?.id();
+        return session.domain === domain && session.walletId === primaryWallet?.id();
     });
 
     return session === undefined ? false : session;
 };
 
-export const assertIsConnected = <T>({
-    payload,
+export const assertIsConnected = ({
+    domain,
     profile,
 }: {
-    payload: EventPayload<T>;
+    domain: string;
     profile: Contracts.IProfile | null;
 }) => {
-    if (getActiveSession({ payload, profile })) {
+    if (getActiveSession({ domain, profile })) {
         throw new Error('Your domain is already connected!');
     }
 };
 
-export const assertIsNotConnected = <T>({
-    payload,
+export const assertIsNotConnected = ({
+    domain,
     profile,
 }: {
-    payload: EventPayload<T>;
+    domain: string;
     profile: Contracts.IProfile | null;
 }) => {
-    const activeSession = getActiveSession({ payload, profile });
+    const activeSession = getActiveSession({ domain, profile });
 
     if (!activeSession) {
         throw new Error('Your domain is not connected!');
