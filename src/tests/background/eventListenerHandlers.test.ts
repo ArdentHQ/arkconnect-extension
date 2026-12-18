@@ -1,17 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Runtime, tabs } from 'webextension-polyfill';
-import {
-    longLivedConnectionHandlers,
-    RequestPayload,
-} from '@/lib/background/eventListenerHandlers';
+import { Runtime } from 'webextension-polyfill';
+import type { RequestPayload } from '@/lib/background/eventListenerHandlers';
 import { ProfileData } from '@/lib/background/contracts';
 import { Contracts } from '@/lib/profiles';
 
-vi.mock('webextension-polyfill', () => ({
-    runtime: { sendMessage: vi.fn() },
-    tabs: { sendMessage: vi.fn(), get: vi.fn(), onUpdated: { addListener: vi.fn() } },
-    windows: { create: vi.fn(), update: vi.fn(), onRemoved: { addListener: vi.fn() } },
-}));
+const sendMessage = vi.fn();
+
+// The global setup mocks webextension-polyfill without `tabs`, and a file-level
+// vi.mock does not override it, so the handlers are re-imported against this mock.
+const loadHandlers = async () => {
+    vi.resetModules();
+    vi.doMock('webextension-polyfill', () => ({
+        runtime: { sendMessage: vi.fn() },
+        tabs: { sendMessage, get: vi.fn(), onUpdated: { addListener: vi.fn() } },
+        windows: { create: vi.fn(), update: vi.fn(), onRemoved: { addListener: vi.fn() } },
+    }));
+
+    const { longLivedConnectionHandlers } = await import('@/lib/background/eventListenerHandlers');
+
+    return longLivedConnectionHandlers;
+};
 
 const TRUSTED_DOMAIN = 'https://trusted-dapp.example';
 const ATTACKER_ORIGIN = 'https://attacker.example';
@@ -50,13 +58,15 @@ const makePayload = (origin: string): RequestPayload<object> => ({
 
 describe('longLivedConnectionHandlers', () => {
     beforeEach(() => {
-        vi.mocked(tabs.sendMessage).mockClear();
+        sendMessage.mockClear();
     });
 
     it('ignores a domain spoofed in the page payload', async () => {
-        await longLivedConnectionHandlers.GET_ADDRESS(makePayload(ATTACKER_ORIGIN), profile, false);
+        const handlers = await loadHandlers();
 
-        expect(tabs.sendMessage).toHaveBeenCalledWith(1, {
+        await handlers.GET_ADDRESS(makePayload(ATTACKER_ORIGIN), profile, false);
+
+        expect(sendMessage).toHaveBeenCalledWith(1, {
             type: 'GET_ADDRESS_REJECT',
             data: {
                 status: 'failed',
@@ -68,9 +78,11 @@ describe('longLivedConnectionHandlers', () => {
     });
 
     it('resolves for the connected origin', async () => {
-        await longLivedConnectionHandlers.GET_ADDRESS(makePayload(TRUSTED_DOMAIN), profile, false);
+        const handlers = await loadHandlers();
 
-        expect(tabs.sendMessage).toHaveBeenCalledWith(1, {
+        await handlers.GET_ADDRESS(makePayload(TRUSTED_DOMAIN), profile, false);
+
+        expect(sendMessage).toHaveBeenCalledWith(1, {
             type: 'GET_ADDRESS_RESOLVE',
             data: {
                 status: 'success',
