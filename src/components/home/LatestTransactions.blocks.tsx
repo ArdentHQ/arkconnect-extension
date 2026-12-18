@@ -212,12 +212,7 @@ const TransactionListItem = ({ transaction }: { transaction: ConfirmedTransactio
                             <LatestTransactionAmount transaction={transaction} />
                         </span>
                         <span className='text-theme-secondary-500 dark:text-theme-secondary-300 text-sm leading-tight font-normal'>
-                            <Tooltip
-                                content={formattedTimestamp}
-                                popperOptions={{
-                                    strategy: 'fixed',
-                                }}
-                            >
+                            <Tooltip content={formattedTimestamp}>
                                 <span>{getTimeAgo(timestamp ?? '')}</span>
                             </Tooltip>
                         </span>
