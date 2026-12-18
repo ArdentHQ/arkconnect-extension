@@ -35,6 +35,9 @@ export const Tooltip = ({
             touch={touch}
             appendTo={() => document.body}
             popperOptions={{
+                // Fixed tooltips don't add to the page's scroll size, which the
+                // toolbar popup would otherwise grow to fit.
+                strategy: 'fixed',
                 modifiers: [{ name: 'preventOverflow', options: { padding: 8 } }],
             }}
             {...properties}
