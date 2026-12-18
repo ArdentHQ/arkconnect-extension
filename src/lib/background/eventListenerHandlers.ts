@@ -27,7 +27,6 @@ type DefaultPayload = {
 
 export type RequestSender = {
     origin: string;
-    favicon?: string;
     tabId: number;
     windowId?: number;
     port: Runtime.Port;
@@ -162,7 +161,6 @@ const toUiData = <T>(payload: RequestPayload<T>) => ({
     ...payload.data,
     session: undefined,
     domain: payload.sender.origin,
-    favicon: payload.sender.favicon,
     tabId: payload.sender.tabId,
     windowId: payload.sender.windowId,
 });

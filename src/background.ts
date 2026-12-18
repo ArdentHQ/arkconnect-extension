@@ -49,7 +49,7 @@ const handleLongLivedConnection = async (message: any, port: Runtime.Port) => {
         return;
     }
 
-    const sender = getRequestSender(port, message.data?.favicon);
+    const sender = getRequestSender(port);
 
     if (!sender) {
         const tabId = port.sender?.tab?.id;

@@ -36,32 +36,15 @@ describe('getRequestSender', () => {
     it('builds the sender from the port', () => {
         const port = makePort({
             url: 'https://dapp.example/page',
-            tab: { id: 7, windowId: 3, favIconUrl: 'https://dapp.example/favicon.ico' },
+            tab: { id: 7, windowId: 3 },
         });
 
-        expect(getRequestSender(port, 'https://evil.example/logo.png')).toEqual({
+        expect(getRequestSender(port)).toEqual({
             origin: 'https://dapp.example',
-            favicon: 'https://dapp.example/favicon.ico',
             tabId: 7,
             windowId: 3,
             port,
         });
-    });
-
-    it('falls back to the page favicon when the tab has none', () => {
-        const port = makePort({ url: 'https://dapp.example', tab: { id: 7 } });
-
-        expect(getRequestSender(port, 'https://dapp.example/logo.png')?.favicon).toBe(
-            'https://dapp.example/logo.png',
-        );
-    });
-
-    it('falls back to the page favicon when the tab favicon is empty', () => {
-        const port = makePort({ url: 'https://dapp.example', tab: { id: 7, favIconUrl: '' } });
-
-        expect(getRequestSender(port, 'https://dapp.example/logo.png')?.favicon).toBe(
-            'https://dapp.example/logo.png',
-        );
     });
 
     it('returns null without a tab', () => {

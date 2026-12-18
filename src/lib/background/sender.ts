@@ -18,10 +18,7 @@ export const getSenderOrigin = (sender: Runtime.MessageSender | undefined): stri
     }
 };
 
-export const getRequestSender = (
-    port: Runtime.Port,
-    pageFavicon?: unknown,
-): RequestSender | null => {
+export const getRequestSender = (port: Runtime.Port): RequestSender | null => {
     const origin = getSenderOrigin(port.sender);
     const tabId = port.sender?.tab?.id;
 
@@ -31,9 +28,6 @@ export const getRequestSender = (
 
     return {
         origin,
-        favicon:
-            port.sender?.tab?.favIconUrl ||
-            (typeof pageFavicon === 'string' ? pageFavicon : undefined),
         tabId,
         windowId: port.sender?.tab?.windowId,
         port,
