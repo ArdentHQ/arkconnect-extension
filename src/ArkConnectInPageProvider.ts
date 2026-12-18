@@ -461,8 +461,8 @@ class ArkConnectInPageProvider {
             {
                 type,
                 data: {
-                    domain: window.location.origin,
                     ...data,
+                    domain: window.location.origin,
                 },
             },
             '*',

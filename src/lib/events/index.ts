@@ -17,6 +17,18 @@ interface WalletData {
     coin: string;
 }
 
+const isSameHost = (domain: string, tabUrl?: string): boolean => {
+    if (!tabUrl) {
+        return false;
+    }
+
+    try {
+        return new URL(domain).host === new URL(tabUrl).host;
+    } catch {
+        return false;
+    }
+};
+
 interface ExtensionEventsProperties {
     profile?: Contracts.IProfile | null;
 }
@@ -62,12 +74,10 @@ export function ExtensionEvents(properties?: ExtensionEventsProperties) {
                 }
 
                 if (domain) {
-                    return !!tab.url && new URL(domain).host === new URL(tab.url).host;
+                    return isSameHost(domain, tab.url);
                 }
 
-                return sessions.some((session) => {
-                    return !!tab.url && new URL(session.domain).host === new URL(tab.url).host;
-                });
+                return sessions.some((session) => isSameHost(session.domain, tab.url));
             });
 
             return sessionTabs.map((tab) => tab.id) as number[];

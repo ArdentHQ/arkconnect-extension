@@ -5,10 +5,12 @@ import { Extension } from './lib/background/extension';
 import keepServiceWorkerAlive from './lib/background/keepServiceWorkerAlive';
 import {
     longLivedConnectionHandlers,
+    RequestPayload,
     setSidepanelEnabled,
 } from './lib/background/eventListenerHandlers';
 import { OneTimeEventHandlers, OneTimeEvents } from '@/OneTimeEventHandlers';
 import { applySidepanelMode } from '@/lib/background/sidepanel';
+import { getRequestSender } from '@/lib/background/sender';
 
 // Registered as top-level side effects: MV3 service workers must attach their
 // listeners synchronously on worker startup, and wxt's config loader skips
@@ -43,21 +45,40 @@ const initOneTimeEventListeners = () => {
 const handleLongLivedConnection = async (message: any, port: Runtime.Port) => {
     const type = message.type as keyof typeof longLivedConnectionHandlers;
 
-    if (longLivedConnectionHandlers[type]) {
-        void longLivedConnectionHandlers[type](
-            {
-                ...message,
-                data: {
-                    ...message.data,
-                    tabId: port.sender?.tab?.id,
-                    windowId: port.sender?.tab?.windowId,
-                    port: port,
-                },
-            },
-            extension.profile(),
-            extension.isLocked(),
-        );
+    if (!longLivedConnectionHandlers[type]) {
+        return;
     }
+
+    const sender = getRequestSender(port);
+
+    if (!sender) {
+        const tabId = port.sender?.tab?.id;
+
+        if (tabId !== undefined) {
+            void tabs.sendMessage(tabId, {
+                type: `${type}_REJECT`,
+                data: {
+                    status: 'failed',
+                    message: 'Requests are only accepted from secure (https) pages.',
+                    tabId,
+                },
+            });
+        }
+
+        return;
+    }
+
+    const handler = longLivedConnectionHandlers[type] as (
+        payload: RequestPayload<unknown>,
+        profile: ReturnType<typeof extension.profile>,
+        isLocked: boolean,
+    ) => Promise<void>;
+
+    void handler(
+        { type, data: message.data ?? {}, sender },
+        extension.profile(),
+        extension.isLocked(),
+    );
 };
 
 runtime.onInstalled.addListener(async (details) => {

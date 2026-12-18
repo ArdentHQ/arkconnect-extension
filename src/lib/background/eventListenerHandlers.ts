@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unused-vars */
 import { Runtime, runtime, tabs, windows } from 'webextension-polyfill';
 import {
     assertHasProfile,
@@ -26,27 +25,17 @@ type DefaultPayload = {
     network: WalletNetwork;
 };
 
-export type ConnectData = {
-    favicon: string;
+export type RequestSender = {
+    origin: string;
+    tabId: number;
+    windowId?: number;
+    port: Runtime.Port;
 };
 
-export type SignMessageData = {
-    type: 'signature';
-    message: string;
-};
-
-export type SignTransactionData = {
-    type: 'transfer';
-    amount: number;
-    fee?: number;
-    receiverAddress: string;
-};
-
-export type SignVoteData = {
-    type: 'vote' | 'unvote';
-    amount: number;
-    fee?: number;
-    receiverAddress: string;
+export type RequestPayload<T> = {
+    type: keyof typeof longLivedConnectionHandlers;
+    data: T;
+    sender: RequestSender;
 };
 
 let extensionWindowId: number | null = null;
@@ -168,29 +157,75 @@ const createExtensionWindow = async (
     });
 };
 
-const initWindow = async (payload: EventPayload<ConnectData>) => {
-    await createExtensionWindow(
-        payload.data.tabId,
-        payload.data.windowId,
-        (id, sidepanelWasOpen) => {
-            const { port, ...rest } = payload.data;
+const toUiData = <T>(payload: RequestPayload<T>) => ({
+    ...payload.data,
+    session: undefined,
+    domain: payload.sender.origin,
+    tabId: payload.sender.tabId,
+    windowId: payload.sender.windowId,
+});
 
-            runtime.sendMessage({
-                type: `${payload.type}_UI`,
-                data: { ...rest, windowId: id, sidepanelWasOpen },
-            });
+const sendUiRequest = <T>(payload: RequestPayload<T>, extra: object = {}) =>
+    createExtensionWindow(payload.sender.tabId, payload.sender.windowId, (id, sidepanelWasOpen) => {
+        runtime.sendMessage({
+            type: `${payload.type}_UI`,
+            data: { ...toUiData(payload), ...extra, windowId: id, sidepanelWasOpen },
+        });
+    });
+
+const resolve = <T>(payload: RequestPayload<T>, data: object) =>
+    tabs.sendMessage(payload.sender.tabId, {
+        type: `${payload.type}_RESOLVE`,
+        data: {
+            status: 'success',
+            ...data,
+            domain: payload.sender.origin,
+            tabId: payload.sender.tabId,
         },
-    );
+    });
+
+const reject = <T>(payload: RequestPayload<T>, error: unknown) =>
+    tabs.sendMessage(payload.sender.tabId, {
+        type: `${payload.type}_REJECT`,
+        data: {
+            status: 'failed',
+            domain: payload.sender.origin,
+            message: error instanceof Error ? error.message : String(error),
+            tabId: payload.sender.tabId,
+        },
+    });
+
+export type ConnectData = {
+    favicon: string;
+};
+
+export type SignMessageData = {
+    type: 'signature';
+    message: string;
+};
+
+export type SignTransactionData = {
+    type: 'transfer';
+    amount: number;
+    fee?: number;
+    receiverAddress: string;
+};
+
+export type SignVoteData = {
+    type: 'vote' | 'unvote';
+    amount: number;
+    fee?: number;
+    receiverAddress: string;
 };
 
 const handleOnConnect = async (
-    payload: EventPayload<ConnectData>,
+    payload: RequestPayload<ConnectData>,
     profile: Contracts.IProfile | null,
     isLocked: boolean,
 ) => {
     try {
         if (profile?.wallets().count() === 0) {
-            void initWindow(payload);
+            void sendUiRequest(payload);
 
             throw new Error('No profile found. Please connect your wallet and try again.');
         }
@@ -198,25 +233,17 @@ const handleOnConnect = async (
         assertHasWallet(profile);
 
         if (!isLocked) {
-            assertIsConnected({ payload, profile });
+            assertIsConnected({ domain: payload.sender.origin, profile });
         }
 
-        void initWindow(payload);
-    } catch (error: any) {
-        tabs.sendMessage(payload.data.tabId, {
-            type: `${payload.type}_REJECT`,
-            data: {
-                status: 'failed',
-                domain: payload.data.domain,
-                message: error.message,
-                tabId: payload.data.tabId,
-            },
-        });
+        void sendUiRequest(payload);
+    } catch (error) {
+        void reject(payload, error);
     }
 };
 
 const handleIsConnected = async (
-    payload: EventPayload<DefaultPayload>,
+    payload: RequestPayload<object>,
     profile: Contracts.IProfile | null,
     isLocked: boolean,
 ) => {
@@ -224,66 +251,30 @@ const handleIsConnected = async (
         assertIsUnlocked(isLocked);
         assertHasWallet(profile);
 
-        tabs.sendMessage(payload.data.tabId, {
-            type: `${payload.type}_RESOLVE`,
-            data: {
-                status: 'success',
-                isConnected: !!getActiveSession({
-                    payload,
-                    profile,
-                }),
-                domain: payload.data.domain,
-                tabId: payload.data.tabId,
-            },
+        void resolve(payload, {
+            isConnected: !!getActiveSession({ domain: payload.sender.origin, profile }),
         });
-    } catch (error: any) {
-        tabs.sendMessage(payload.data.tabId, {
-            type: `${payload.type}_REJECT`,
-            data: {
-                status: 'failed',
-                domain: payload.data.domain,
-                message: error.message,
-                tabId: payload.data.tabId,
-            },
-        });
+    } catch (error) {
+        void reject(payload, error);
     }
 };
 
 const handleDisconnect = async (
-    payload: EventPayload<DefaultPayload>,
+    payload: RequestPayload<object>,
     profile: Contracts.IProfile | null,
 ) => {
     try {
         assertHasWallet(profile);
-        assertIsNotConnected({ payload, profile });
+        assertIsNotConnected({ domain: payload.sender.origin, profile });
 
-        await createExtensionWindow(
-            payload.data.tabId,
-            payload.data.windowId,
-            (id, sidepanelWasOpen) => {
-                const { port, ...rest } = payload.data;
-
-                runtime.sendMessage({
-                    type: `${payload.type}_UI`,
-                    data: { ...rest, windowId: id, sidepanelWasOpen },
-                });
-            },
-        );
-    } catch (error: any) {
-        tabs.sendMessage(payload.data.tabId, {
-            type: `${payload.type}_REJECT`,
-            data: {
-                status: 'failed',
-                domain: payload.data.domain,
-                message: error.message,
-                tabId: payload.data.tabId,
-            },
-        });
+        await sendUiRequest(payload);
+    } catch (error) {
+        void reject(payload, error);
     }
 };
 
 const handleGetAddress = async (
-    payload: EventPayload<DefaultPayload>,
+    payload: RequestPayload<object>,
     profile: Contracts.IProfile | null,
     isLocked: boolean,
 ) => {
@@ -291,36 +282,22 @@ const handleGetAddress = async (
         assertIsUnlocked(isLocked);
         assertHasWallet(profile);
 
-        const activeSession = assertIsNotConnected({ payload, profile });
+        const activeSession = assertIsNotConnected({ domain: payload.sender.origin, profile });
 
         assertHasProfile(profile);
 
         const wallet = profile?.wallets().findById(activeSession.walletId);
 
-        tabs.sendMessage(payload.data.tabId, {
-            type: `${payload.type}_RESOLVE`,
-            data: {
-                status: 'success',
-                address: wallet?.address(),
-                domain: payload.data.domain,
-                tabId: payload.data.tabId,
-            },
+        void resolve(payload, {
+            address: wallet?.address(),
         });
-    } catch (error: any) {
-        tabs.sendMessage(payload.data.tabId, {
-            type: `${payload.type}_REJECT`,
-            data: {
-                status: 'failed',
-                domain: payload.data.domain,
-                message: error.message,
-                tabId: payload.data.tabId,
-            },
-        });
+    } catch (error) {
+        void reject(payload, error);
     }
 };
 
 const handleGetNetwork = async (
-    payload: EventPayload<DefaultPayload>,
+    payload: RequestPayload<object>,
     profile: Contracts.IProfile | null,
     isLocked: boolean,
 ) => {
@@ -328,36 +305,22 @@ const handleGetNetwork = async (
         assertIsUnlocked(isLocked);
         assertHasWallet(profile);
 
-        const activeSession = assertIsNotConnected({ payload, profile });
+        const activeSession = assertIsNotConnected({ domain: payload.sender.origin, profile });
 
         assertHasProfile(profile);
 
         const wallet = profile?.wallets().findById(activeSession.walletId);
 
-        tabs.sendMessage(payload.data.tabId, {
-            type: `${payload.type}_RESOLVE`,
-            data: {
-                status: 'success',
-                network: wallet?.network().name(),
-                domain: payload.data.domain,
-                tabId: payload.data.tabId,
-            },
+        void resolve(payload, {
+            network: wallet?.network().name(),
         });
-    } catch (error: any) {
-        tabs.sendMessage(payload.data.tabId, {
-            type: `${payload.type}_REJECT`,
-            data: {
-                status: 'failed',
-                domain: payload.data.domain,
-                message: error.message,
-                tabId: payload.data.tabId,
-            },
-        });
+    } catch (error) {
+        void reject(payload, error);
     }
 };
 
 const handleGetBalance = async (
-    payload: EventPayload<DefaultPayload>,
+    payload: RequestPayload<object>,
     profile: Contracts.IProfile | null,
     isLocked: boolean,
 ) => {
@@ -365,158 +328,72 @@ const handleGetBalance = async (
         assertIsUnlocked(isLocked);
         assertHasWallet(profile);
 
-        const activeSession = assertIsNotConnected({ payload, profile });
+        const activeSession = assertIsNotConnected({ domain: payload.sender.origin, profile });
 
         const wallet = profile?.wallets().findById(activeSession.walletId);
 
-        tabs.sendMessage(payload.data.tabId, {
-            type: `${payload.type}_RESOLVE`,
-            data: {
-                status: 'success',
-                balance: wallet?.balance().toFixed(),
-                domain: payload.data.domain,
-                tabId: payload.data.tabId,
-            },
+        void resolve(payload, {
+            balance: wallet?.balance().toFixed(),
         });
-    } catch (error: any) {
-        tabs.sendMessage(payload.data.tabId, {
-            type: `${payload.type}_REJECT`,
-            data: {
-                status: 'failed',
-                domain: payload.data.domain,
-                message: error.message,
-                tabId: payload.data.tabId,
-            },
-        });
+    } catch (error) {
+        void reject(payload, error);
     }
 };
 
 const handleSignMessage = async (
-    payload: EventPayload<SignMessageData>,
+    payload: RequestPayload<SignMessageData>,
     profile: Contracts.IProfile | null,
 ) => {
     try {
         assertHasWallet(profile);
 
-        const activeSession = assertIsNotConnected({ payload, profile });
+        const activeSession = assertIsNotConnected({ domain: payload.sender.origin, profile });
 
         assertHasProfile(profile);
 
         const wallet = profile?.wallets().findById(activeSession.walletId);
 
-        await createExtensionWindow(
-            payload.data.tabId,
-            payload.data.windowId,
-            (id, sidepanelWasOpen) => {
-                const { port, ...rest } = payload.data;
-
-                runtime.sendMessage({
-                    type: `${payload.type}_UI`,
-                    data: {
-                        ...rest,
-                        session: { ...activeSession, wallet },
-                        windowId: id,
-                        sidepanelWasOpen,
-                    },
-                });
-            },
-        );
-    } catch (error: any) {
-        tabs.sendMessage(payload.data.tabId, {
-            type: `${payload.type}_REJECT`,
-            data: {
-                status: 'failed',
-                domain: payload.data.domain,
-                message: error.message,
-                tabId: payload.data.tabId,
-            },
-        });
+        await sendUiRequest(payload, { session: { ...activeSession, wallet } });
+    } catch (error) {
+        void reject(payload, error);
     }
 };
 
 const handleSignTransaction = async (
-    payload: EventPayload<SignTransactionData>,
+    payload: RequestPayload<SignTransactionData>,
     profile: Contracts.IProfile | null,
 ) => {
     try {
         assertHasWallet(profile);
 
-        const activeSession = assertIsNotConnected({ payload, profile });
+        const activeSession = assertIsNotConnected({ domain: payload.sender.origin, profile });
 
         assertHasProfile(profile);
 
         const wallet = profile?.wallets().findById(activeSession.walletId);
 
-        await createExtensionWindow(
-            payload.data.tabId,
-            payload.data.windowId,
-            (id, sidepanelWasOpen) => {
-                const { port, ...rest } = payload.data;
-
-                runtime.sendMessage({
-                    type: `${payload.type}_UI`,
-                    data: {
-                        ...rest,
-                        session: { ...activeSession, wallet },
-                        windowId: id,
-                        sidepanelWasOpen,
-                    },
-                });
-            },
-        );
-    } catch (error: any) {
-        tabs.sendMessage(payload.data.tabId, {
-            type: `${payload.type}_REJECT`,
-            data: {
-                status: 'failed',
-                domain: payload.data.domain,
-                message: error.message,
-                tabId: payload.data.tabId,
-            },
-        });
+        await sendUiRequest(payload, { session: { ...activeSession, wallet } });
+    } catch (error) {
+        void reject(payload, error);
     }
 };
 
 const handleSignVote = async (
-    payload: EventPayload<SignVoteData>,
+    payload: RequestPayload<SignVoteData>,
     profile: Contracts.IProfile | null,
 ) => {
     try {
         assertHasWallet(profile);
 
-        const activeSession = assertIsNotConnected({ payload, profile });
+        const activeSession = assertIsNotConnected({ domain: payload.sender.origin, profile });
 
         assertHasProfile(profile);
 
         const wallet = profile?.wallets().findById(activeSession.walletId);
 
-        await createExtensionWindow(
-            payload.data.tabId,
-            payload.data.windowId,
-            (id, sidepanelWasOpen) => {
-                const { port, ...rest } = payload.data;
-
-                runtime.sendMessage({
-                    type: `${payload.type}_UI`,
-                    data: {
-                        ...rest,
-                        session: { ...activeSession, wallet },
-                        windowId: id,
-                        sidepanelWasOpen,
-                    },
-                });
-            },
-        );
-    } catch (error: any) {
-        tabs.sendMessage(payload.data.tabId, {
-            type: `${payload.type}_REJECT`,
-            data: {
-                status: 'failed',
-                domain: payload.data.domain,
-                message: error.message,
-                tabId: payload.data.tabId,
-            },
-        });
+        await sendUiRequest(payload, { session: { ...activeSession, wallet } });
+    } catch (error) {
+        void reject(payload, error);
     }
 };
 
